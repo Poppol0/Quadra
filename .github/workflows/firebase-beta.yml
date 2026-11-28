@@ -1,0 +1,32 @@
+name: Quadra Firebase beta
+on:
+  push:
+    branches: [feat/cloud-firebase]
+  pull_request:
+    branches: [feat/cloud-firebase]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-build:
+    runs-on: ubuntu-latest
+    env:
+      QUADRA_FIREBASE_API_KEY: dummy-build-only
+      QUADRA_FIREBASE_AUTH_DOMAIN: quadra-test.firebaseapp.com
+      QUADRA_FIREBASE_PROJECT_ID: quadra-test
+      QUADRA_FIREBASE_APP_ID: 1:123:web:abc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --prefix online
+      - run: npm install --prefix cloud --no-audit --no-fund
+      - run: npm test --prefix cloud
+      - run: node scripts/build_cloud.mjs
+      - run: |
+          for f in dist/cloud/*.js; do
+            if [ "$f" != "dist/cloud/cloud-start.js" ]; then node --check "$f"; fi
+          done
+          node --input-type=module --check < dist/cloud/cloud-start.js
+      - run: test -f dist/cloud/manifest.webmanifest

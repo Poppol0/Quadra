@@ -1,8 +1,8 @@
 {
   "framework": null,
-  "installCommand": "npm ci --ignore-scripts --prefix online",
-  "buildCommand": "node scripts/build_target.mjs web",
-  "outputDirectory": "dist/web",
+  "installCommand": "npm ci --ignore-scripts --prefix online && npm install --prefix cloud --no-audit --no-fund",
+  "buildCommand": "node scripts/build_cloud.mjs",
+  "outputDirectory": "dist/cloud",
   "headers": [
     {
       "source": "/(.*)",
@@ -37,21 +37,11 @@
           "value": "/"
         }
       ]
-    },
-    {
-      "source": "/index.html",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-cache"
-        }
-      ]
     }
   ],
   "git": {
     "deploymentEnabled": {
       "*": false,
-      "feat/web-pwa": true,
       "feat/cloud-firebase": true
     }
   }

@@ -1,0 +1,43 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function verified(uid) {
+      return request.auth != null && request.auth.uid == uid &&
+             request.auth.token.email_verified == true;
+    }
+    function permitted(uid) {
+      return verified(uid) && get(/databases/$(database)/documents/allowedUsers/$(uid)).data.enabled == true;
+    }
+    function validRecord() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['collection','id','position','json']) &&
+             d.collection in ['transactions','recurring','payment_plans','budgets','goals','categories','accounts','statements','import_rules','members'] &&
+             d.id is string && d.id.matches('^[A-Za-z0-9_-]{1,120}$') &&
+             d.position is int && d.position >= 0 && d.position < 20000 &&
+             d.json is string && d.json.size() <= 180000;
+    }
+    function validMeta() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['revision','meta','updatedAt']) &&
+             d.revision is int && d.revision >= 1 &&
+             d.meta is string && d.meta.size() <= 100000 &&
+             d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+    match /allowedUsers/{uid} {
+      allow get: if verified(uid);
+      allow list, create, update, delete: if false;
+    }
+    match /users/{uid}/archive/meta {
+      allow get: if permitted(uid);
+      allow create: if permitted(uid) && validMeta() && request.resource.data.revision == 1;
+      allow update: if permitted(uid) && validMeta() && request.resource.data.revision == resource.data.revision + 1;
+      allow delete, list: if false;
+    }
+    match /users/{uid}/records/{recordId} {
+      allow read: if permitted(uid);
+      allow create, update: if permitted(uid) && validRecord() && recordId == request.resource.data.collection + '~' + request.resource.data.id;
+      allow delete: if permitted(uid);
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

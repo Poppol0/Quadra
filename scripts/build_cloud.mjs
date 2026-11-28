@@ -1,0 +1,40 @@
+import { execFileSync } from 'node:child_process';
+import { readFile, writeFile, readdir, rm, cp } from 'node:fs/promises';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const config=Object.fromEntries([['apiKey','QUADRA_FIREBASE_API_KEY'],['authDomain','QUADRA_FIREBASE_AUTH_DOMAIN'],['projectId','QUADRA_FIREBASE_PROJECT_ID'],['appId','QUADRA_FIREBASE_APP_ID']].map(([k,e])=>{const v=process.env[e]?.trim();if(!v)throw new Error('Variabile richiesta: '+e);return [k,v];}));
+if(!/^[a-z0-9-]+$/.test(config.projectId)||!/^[a-z0-9.-]+$/.test(config.authDomain))throw new Error('Configurazione Firebase non valida');
+execFileSync(process.execPath,[resolve(root,'scripts/build_target.mjs'),'web'],{stdio:'inherit'});
+const output=resolve(root,'dist/cloud');
+await rm(output,{recursive:true,force:true});await cp(resolve(root,'dist/web'),output,{recursive:true});
+const read=n=>readFile(resolve(output,n),'utf8'),write=(n,s)=>writeFile(resolve(output,n),s);
+let html=await read('index.html');
+const scripts=[...html.matchAll(/<script defer src="([^"]+)"><\/script>/g)].map(m=>m[1]);
+if(!scripts.includes('/app.js'))throw new Error('Script Quadra non trovati');
+html=html.replace(/<script defer src="[^"]+"><\/script>\s*/g,'');
+html=html.replace('</head>','<script type="module" src="/cloud-start.js"></script>\n</head>');
+html=html.replace("connect-src 'self' blob:","connect-src 'self' blob: https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://www.googleapis.com");
+await write('index.html',html);
+let runtime=await read('browser-runtime.js');
+if(!runtime.includes("indexedDB.open('quadra-online', 1)"))throw new Error('Namespace IndexedDB non trovato');
+runtime=runtime.replace("indexedDB.open('quadra-online', 1)","indexedDB.open('quadra-firebase-'+window.QuadraCloudNamespace, 1)");
+runtime=runtime.replace('    validate(value);','    validate(value); if(QuadraData.documents(value).length)throw new Error("Allegati non supportati nella beta cloud Spark. Usa Quadra Offline per foto e PDF.");');
+await write('browser-runtime.js',runtime);
+let app=await read('app.js');
+app=app.replace('Nessuna sincronizzazione cloud in questa versione.','Sincronizzazione per singola registrazione con Firestore. Verifica lo stato in Impostazioni.');
+app=app.replace('Dati conservati sul dispositivo.','Cache locale per account; archivio cloud.');
+app=app.replace('<span class="status-tag head-desktop">Archivio locale</span>','<span class="status-tag head-desktop" data-firebase-status>Archivio cloud</span>');
+await write('app.js',app);
+const manifest=JSON.parse(await read('manifest.webmanifest'));manifest.id='/quadra-cloud';manifest.name='Quadra Cloud';manifest.description='Quadra, archivio contabile privato';await write('manifest.webmanifest',JSON.stringify(manifest,null,2));
+const esbuild=await import(new URL('../cloud/node_modules/esbuild/lib/main.js',import.meta.url));
+await esbuild.build({entryPoints:[resolve(root,'cloud/start.mjs')],bundle:true,format:'esm',platform:'browser',target:'es2022',outfile:resolve(output,'cloud-start.js'),define:{__QUADRA_CONFIG__:JSON.stringify(config),__QUADRA_SCRIPTS__:JSON.stringify(scripts)},minify:true,legalComments:'eof'});
+const shell=['/',...new Set(['/index.html',...(await readdir(output)).filter(n=>n!=='sw.js'&&/\.(js|css|json|png|svg|webmanifest)$/.test(n)).map(n=>'/'+n),'/vendor/fflate.js','/vendor/xlsx.js'])];
+const hash=createHash('sha256');for(const file of shell.filter(p=>p!=='/'))hash.update(await readFile(resolve(output,'.'+file)));
+const version=hash.digest('hex').slice(0,16);
+await write('sw.js',"const CACHE='quadra-cloud-"+version+"';const SHELL="+JSON.stringify(shell)+";\n"+
+  "self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL))));\n"+
+  "self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>(k.startsWith('quadra-cloud-')||k.startsWith('quadra-local-'))&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));\n"+
+  "self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin||!SHELL.includes(u.pathname))return;e.respondWith(caches.open(CACHE).then(async c=>await c.match(u.pathname)||fetch(e.request)));});\n");
+console.log('Build Firebase configurata; i dati utenti non fanno parte degli asset.');
