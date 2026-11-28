@@ -1,0 +1,14 @@
+{
+  "appId": "it.quadra.offline",
+  "appName": "Quadra Offline",
+  "webDir": "../dist/android",
+  "server": {
+    "hostname": "localhost",
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

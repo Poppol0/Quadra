@@ -1,0 +1,48 @@
+name: Quadra Android Offline
+on:
+  push:
+    branches: [feat/android-offline]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Android SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Build assets
+        run: |
+          npm ci --ignore-scripts --prefix online
+          node scripts/build_target.mjs android
+          for f in dist/android/*.js; do node --check "$f"; done
+      - name: Build APK
+        working-directory: mobile
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add android
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: APK test
+        run: |
+          APK=mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          cp "$APK" Quadra_Android_1.3_Offline_TEST.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quadra-Android-Offline-TEST
+          path: Quadra_Android_1.3_Offline_TEST.apk
+          if-no-files-found: error
