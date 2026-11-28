@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseGraph,chooseAction,assertFolders,PROTOCOL} from './model.mjs';
 const h='a'.repeat(64),other='b'.repeat(64),folder='data',backup='backup';
-const node=(id,parent='',hash=h,version='1')=>({id,name:'Quadra-revisione-'+id+'.zip',parents:[folder],version,appProperties:{quadraProtocol:PROTOCOL,quadraHash:hash,quadraParent:parent}});
+const node=(id,parent='',hash=h,version='1')=>({id,name:'Quadra-revisione-'+id+'.zip',parents:[folder],version,appProperties:{quadraProtocol:PROTOCOL,quadraHash:hash,quadraParent:parent,quadraParentVersion:parent?'1':'0'}});
 const decide=(files,opts={})=>chooseAction({graph:parseGraph(files,folder),base:null,localHash:h,remoteHash:other,mode:'manual',...opts});
 test('distinct folder IDs',()=>{assert.doesNotThrow(()=>assertFolders({id:folder},{id:backup}));assert.throws(()=>assertFolders({id:folder},{id:folder}));});
 test('empty folder requires explicit initialization',()=>{assert.equal(decide([]),'new');assert.equal(decide([],{mode:'auto'}),'new');assert.equal(decide([],{mode:'initialize'}),'push');});
@@ -17,3 +17,5 @@ test('missing ancestor rejected',()=>assert.throws(()=>parseGraph([node('b','a')
 test('cycles rejected',()=>assert.throws(()=>parseGraph([node('a','b'),node('b','a')],folder),/circolare/));
 test('legacy Quadra.zip may be read, not overwritten',()=>{const old={id:'old',name:'Quadra.zip',parents:[folder],version:'1'};assert.equal(parseGraph([old],folder).heads[0].legacy,true);assert.equal(decide([old]),'choice');assert.throws(()=>parseGraph([{...old,name:'Quadra_2026.zip'}],folder),/non riconosciuto/);});
 test('files from another folder or bad hash rejected',()=>{assert.throws(()=>parseGraph([{...node('a'),parents:[backup]}],folder));assert.throws(()=>parseGraph([node('a','','oops')],folder));});
+
+test('ancestor version changed blocks all writes',()=>assert.throws(()=>parseGraph([node('a','','a'.repeat(64),'2'),node('b','a')],folder),/precedente modificata/));

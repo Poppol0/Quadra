@@ -62,7 +62,7 @@ export class Drive {
   async pick(kind='folder'){
     if(!this.valid())throw new Error('Collega prima Drive');
     const picker=google.picker;
-    const view=new picker.DocsView(picker.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(kind==='folder');
+    const view=new picker.DocsView(picker.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(kind==='folder').setMode(picker.DocsViewMode.LIST);
     if(kind==='folder')view.setMimeTypes(folderMime);
     else view.setMimeTypes('application/zip,application/x-zip-compressed,application/octet-stream');
     const id=await new Promise((resolve,reject)=>{
@@ -117,7 +117,7 @@ export class Drive {
     return result;
   }
   publish(folder,blob,hash,parent,operation){
-    return this.upload(folder,'Quadra-revisione-'+operation+'.zip',blob,{quadraProtocol:PROTOCOL,quadraHash:hash,quadraParent:parent||''});
+    return this.upload(folder,'Quadra-revisione-'+operation+'.zip',blob,{quadraProtocol:PROTOCOL,quadraHash:hash,quadraParent:parent?.id||'',quadraParentVersion:String(parent?.version||'0')});
   }
   backup(folder,blob,hash){
     const name='Quadra_backup_'+new Date().toISOString().replace(/[:.]/g,'-')+'_'+crypto.randomUUID()+'.zip';

@@ -13,7 +13,8 @@ export function parseGraph(files,folderId){
     if(!isId(f.id)||!f.parents?.includes(folderId)||f.trashed||byId.has(f.id)||!f.version)throw new Error('Metadati archivio Drive non validi');
     if(marked){
       if(!/^Quadra-revisione-[A-Za-z0-9_-]+\.zip$/.test(f.name)||!isHash(p.quadraHash)||typeof p.quadraParent!=='string'||(p.quadraParent!==''&&!isId(p.quadraParent))||p.quadraParent===f.id)throw new Error('Revisione Drive non valida');
-      byId.set(f.id,{...f,hash:p.quadraHash,parent:p.quadraParent||null,legacy:false});
+      if(p.quadraParent && !/^\d+$/.test(p.quadraParentVersion||''))throw new Error('Versione del predecessore mancante');
+      byId.set(f.id,{...f,hash:p.quadraHash,parent:p.quadraParent||null,parentVersion:p.quadraParentVersion||'0',legacy:false});
     }else{
       // A single old archive can be read explicitly; it is never modified.
       if(f.name!=='Quadra.zip')throw new Error('Archivio Quadra non riconosciuto: sposta manualmente le copie storiche in Backup o scegli una cartella dedicata.');
@@ -23,6 +24,7 @@ export function parseGraph(files,folderId){
   for(const node of byId.values()){
     if(node.parent){
       if(!byId.has(node.parent))throw new Error('Cronologia incompleta: una revisione precedente non è visibile. Nessuna scrittura.');
+      if(String(byId.get(node.parent).version)!==node.parentVersion)throw new Error('Revisione precedente modificata: cronologia non affidabile');
       parents.add(node.parent);
     }
   }
