@@ -1,0 +1,27 @@
+name: Quadra Web PWA
+on:
+  push:
+    branches: [feat/web-pwa, feat/cloud-firebase]
+  pull_request:
+    branches: [feat/web-pwa, feat/cloud-firebase]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pwa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --prefix online
+      - run: node scripts/build_target.mjs web
+      - run: |
+          for f in dist/web/*.js; do node --check "$f"; done
+          node -e "const fs=require('node:fs');const m=JSON.parse(fs.readFileSync('dist/web/manifest.webmanifest'));if(m.display!=='standalone'||m.scope!=='/')process.exit(1)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quadra-web-local-test
+          path: dist/web
+          if-no-files-found: error
