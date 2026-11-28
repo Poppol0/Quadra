@@ -1,0 +1,50 @@
+// Adapt only generated web assets. Desktop and Android offline sources stay unchanged.
+export function required(s,a,b){
+  if(!s.includes(a))throw new Error('Adattamento Quadra non riuscito: '+a.slice(0,120));
+  return s.replace(a,b);
+}
+export function adaptAccountAssets({html,runtime,app,notifications,manifest},config){
+  const swap=required;
+  const scripts=[...html.matchAll(/<script defer src="([^"]+)"><\/script>/g)].map(m=>m[1]);
+  if(scripts.at(-1)!=='/app.js'||!scripts.includes('/browser-runtime.js')||!scripts.includes('/local-target.js'))throw new Error('Ordine script Quadra non valido');
+  html=html.replace(/<script defer src="[^"]+"><\/script>\s*/g,'');
+  if(!/<meta http-equiv="Content-Security-Policy"[^>]+>/.test(html))throw new Error('CSP originale mancante');
+  const policy=["default-src 'self'","script-src 'self' https://accounts.google.com https://apis.google.com https://www.gstatic.com https://*.googleapis.com","style-src 'self' 'unsafe-inline' https://accounts.google.com","img-src 'self' blob: data: https://*.googleusercontent.com https://www.gstatic.com","connect-src 'self' blob: https://accounts.google.com https://*.googleapis.com https://apis.google.com https://"+config.authDomain,"frame-src https://accounts.google.com https://docs.google.com https://drive.google.com https://"+config.authDomain,"object-src 'none'","base-uri 'none'","form-action 'self'"].join('; ');
+  html=html.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/,'<meta http-equiv="Content-Security-Policy" content="'+policy+'">');
+  html=swap(html,'</head>','<link rel="stylesheet" href="/account.css">\n<script type="module" src="/account-start.js"></script>\n</head>');
+  html=html.replace('Contabilità familiare locale.','Contabilità familiare con archivio personale.');
+  runtime=swap(runtime,"const request = indexedDB.open('quadra-online', 1);","if(!window.QuadraAccountNamespace||window.QuadraAccountGuard?.()!==true) { reject(new Error('Sessione Quadra assente')); return; }\n    const request = indexedDB.open('quadra-account-'+window.QuadraAccountNamespace, 1);");
+  runtime=swap(runtime,"    const db = await database;\n    return new Promise","    if(window.QuadraAccountGuard?.()!==true)throw new Error('Sessione terminata');\n    const db = await database;\n    if(window.QuadraAccountGuard?.()!==true)throw new Error('Sessione terminata');\n    return new Promise");
+  runtime=swap(runtime,"        const current = event.target.result;\n        if (!current || current.revision !== expectedRevision)","        const current = event.target.result;\n        if (window.QuadraAccountGuard?.()!==true || !current || current.revision !== expectedRevision)");
+  runtime=swap(runtime,"          const current = event.target.result || { revision: 0, state: initial, documents: {} };","          if(window.QuadraAccountGuard?.()!==true){store.transaction.abort();return;}\n          const current = event.target.result || { revision: 0, state: initial, documents: {} };");
+  runtime=swap(runtime,"  document.addEventListener('DOMContentLoaded', () => {","  const observeDocuments = () => {");
+  runtime=swap(runtime,"    hydrateFiles();\n  });\n  window.addEventListener('pagehide'","    hydrateFiles().catch(()=>{});\n  };\n  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',observeDocuments,{once:true});else observeDocuments();\n  window.addEventListener('pagehide'");
+  runtime=swap(runtime,"new URL(typeof input === 'string' ? input : input.url, location.href)","new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)");
+  runtime=swap(runtime,"    try {\n      if (url.pathname === '/api/state'","    try {\n      if(window.QuadraAccountGuard?.()!==true)return json({error:'Sessione terminata'},401);\n      if (url.pathname === '/api/state'");
+  runtime=swap(runtime,"if (url.pathname === '/api/storage') return json({","if (url.pathname === '/api/storage') return json(window.QuadraAccountStorage?.() || {");
+  runtime=swap(runtime,"      if (url.pathname === '/api/backup/save-to-folder' && method === 'POST') {\n        const blob","      if (url.pathname === '/api/backup/save-to-folder' && method === 'POST') {\n        if(window.QuadraDriveBackup)return json({name:await window.QuadraDriveBackup()});\n        const blob");
+  app=swap(app,'Nessuna sincronizzazione cloud in questa versione.','Se hai collegato Google Drive, la sincronizzazione e i backup usano le cartelle da te scelte.');
+  app=app.replace('Dati conservati sul dispositivo.','Archivio personale sul dispositivo e, se collegato, su Drive.');
+  app=app.replace('Esporta ZIP</button>','Salva backup</button>');
+  // Per-account notification preferences and deduplication. Theme can remain device-wide.
+  notifications=notifications.replace(/localStorage\.getItem\((NOTIFY_KEY|key)\)/g,"localStorage.getItem(window.QuadraAccountNamespace+':'+$1)").replace(/localStorage\.setItem\((NOTIFY_KEY|key),/g,"localStorage.setItem(window.QuadraAccountNamespace+':'+$1,");
+  manifest=JSON.parse(manifest);
+  // Preserve the installed web app's identity and origin.
+  manifest.name='Quadra';manifest.description='Contabilità familiare con archivio personale.';
+  return {html,runtime,app,notifications,manifest:JSON.stringify(manifest,null,2),scripts};
+}
+export function makeWorker(shell,version){
+  return "const CACHE="+JSON.stringify('quadra-account-shell-'+version)+"; const SHELL="+JSON.stringify(shell)+";\n"+
+    "self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(p=>new Request(p,{cache:'reload'}))))));\n"+
+    // No skipWaiting: do not switch assets while an old app is still open.
+    "self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>(k.startsWith('quadra-account-shell-')||k.startsWith('quadra-local-')||k.startsWith('quadra-online-shell-'))&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));\n"+
+    "self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin)return;const p=e.request.mode==='navigate'?'/index.html':u.pathname;if(!SHELL.includes(p))return;e.respondWith(caches.open(CACHE).then(async c=>(await c.match(p))||fetch(e.request)));});\n";
+}
+export function configFromEnv(env){
+  const names={apiKey:'QUADRA_FIREBASE_API_KEY',authDomain:'QUADRA_FIREBASE_AUTH_DOMAIN',projectId:'QUADRA_FIREBASE_PROJECT_ID',appId:'QUADRA_FIREBASE_APP_ID'};
+  const read=k=>{const v=env[k]?.trim();if(!v)throw new Error('Variabile Vercel mancante: '+k);return v;};
+  const firebase=Object.fromEntries(Object.entries(names).map(([k,v])=>[k,read(v)]));
+  const drive={clientId:read('QUADRA_DRIVE_CLIENT_ID'),apiKey:read('QUADRA_PICKER_API_KEY'),appId:read('QUADRA_GOOGLE_PROJECT_NUMBER')};
+  if(!/^[a-z0-9-]+$/.test(firebase.projectId)||!/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(firebase.authDomain)||!/^\d+$/.test(drive.appId)||!new RegExp('^'+drive.appId+'-[a-zA-Z0-9_-]+\\.apps\\.googleusercontent\\.com$').test(drive.clientId))throw new Error('Configurazione Firebase/Google non valida: verifica dominio, ID e numero progetto.');
+  return {firebase,drive};
+}

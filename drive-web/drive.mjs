@@ -8,8 +8,9 @@ function loadScript(src,ready){
   if(ready())return Promise.resolve();
   return new Promise((resolve,reject)=>{
     const s=document.createElement('script');s.src=src;s.async=true;
-    s.onload=()=>ready()?resolve():reject(new Error('Servizio Google non disponibile'));
-    s.onerror=()=>{s.remove();reject(new Error('Impossibile caricare il servizio Google'));};
+    const timer=setTimeout(()=>{s.remove();reject(new Error('Tempo scaduto caricando Google'));},20000);
+    s.onload=()=>{clearTimeout(timer);ready()?resolve():reject(new Error('Servizio Google non disponibile'));};
+    s.onerror=()=>{clearTimeout(timer);s.remove();reject(new Error('Impossibile caricare il servizio Google'));};
     document.head.append(s);
   });
 }
@@ -44,7 +45,7 @@ export class Drive {
     const u=new URL(path,API);
     if(u.origin!=='https://www.googleapis.com')throw new Error('Destinazione Drive non valida');
     const headers=new Headers(opts.headers);headers.set('Authorization','Bearer '+this.token);
-    const response=await fetch(u,{...opts,headers,credentials:'omit',cache:'no-store',redirect:'error'});
+    const response=await fetch(u.href,{...opts,headers,credentials:'omit',cache:'no-store',redirect:'error',signal:opts.signal||AbortSignal.timeout(120000)});
     if(response.status===401){this.clear();throw new Error('Autorizzazione Drive scaduta. Ricollega Google Drive.');}
     if(!response.ok)throw new Error('Google Drive: richiesta non riuscita ('+response.status+'). Controlla autorizzazioni, quota e connessione.');
     return response;

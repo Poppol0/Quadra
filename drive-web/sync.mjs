@@ -33,6 +33,7 @@ export class ArchiveSync {
     if(!local)throw new Error('Archivio locale non inizializzato');
     const base=await this.store.read('drive-base'),localHash=await this.codec.fingerprint(local);
     const graph=await this.drive.graph(this.settings.data.id);
+    this.check();
     if(graph.heads.length>1)return {status:'multiple',heads:graph.heads};
     const head=graph.heads[0];
     let remote;
@@ -60,6 +61,7 @@ export class ArchiveSync {
       await this.store.checkpoint();
       await this.stable(local);
       await this.store.replace(remote.record,local.revision);
+      this.check();
       await this.store.write('drive-base',{id:head.id,version:String(head.version),hash:remote.hash});
       return {status:'synced',pulled:true};
     }

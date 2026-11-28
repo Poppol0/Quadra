@@ -33,13 +33,13 @@ function login(){
   const form=root.querySelector('form'),email=()=>form.elements.email.value.trim(),password=()=>form.elements.password.value;
   form.onsubmit=e=>{e.preventDefault();void busyUI(()=>signInWithEmailAndPassword(auth,email(),password()))();};
   button('create',busyUI(async()=>{
-    if(!form.reportValidity())return;
+    if(!email()||!email().includes('@'))throw Error('Inserisci un indirizzo email valido');
     if(password().length<8)throw Error('Scegli una password di almeno 8 caratteri');
     const result=await createUserWithEmailAndPassword(auth,email(),password());
     if(!result.user.emailVerified){try{await sendEmailVerification(result.user);}catch(e){failure(e);}}
   }));
   button('reset',busyUI(async()=>{
-    if(!form.elements.email.reportValidity())return;
+    if(!email()||!email().includes('@'))throw Error('Inserisci un indirizzo email valido');
     await sendPasswordResetEmail(auth,email());message('Se l’account esiste, riceverai le istruzioni per reimpostare la password.');
   }));
   button('google',busyUI(()=>signInWithPopup(auth,new GoogleAuthProvider())));
@@ -63,7 +63,7 @@ function chooseStorage(user,old=null){
   button('logout',busyUI(()=>signOut(auth)));
 }
 async function folderWizard(user,old=null){
-  const stamp=epoch;
+  const stamp=epoch;drive.clear();
   let selected=old?.mode==='drive'?{data:old.data,backup:old.backup}: {data:null,backup:null};
   let authorized=false,prepared=false;
   root.innerHTML=baseHTML('PASSAGGIO 3 DI 3','Configura il tuo archivio',
@@ -91,6 +91,8 @@ async function folderWizard(user,old=null){
   button('pick-existing',wrap(async()=>{
     const file=await drive.pick('zip');if(!file)return;
     if(!selected.data||!file.parents?.includes(selected.data.id)||!/^Quadra(?:[-_. ].*)?\.zip$/i.test(file.name))throw Error('Seleziona prima la cartella Dati, poi un archivio Quadra contenuto in quella cartella.');
+    const selectedFile=await drive.file(file.id);
+    if(!selectedFile.parents?.includes(selected.data.id))throw Error('Il file non appartiene alla cartella Dati');
     message('Archivio autorizzato: '+file.name+'. Sarà verificato all’apertura.');
   }));
   button('finish',wrap(async()=>{
@@ -183,6 +185,7 @@ function installControls(user,s){
     try{
       if(cmd==='connect'){
         if(!drive.ready){await drive.prepare();notify('Premi di nuovo Ricollega Google Drive per autorizzare.');return;}
+        if(document.querySelector('.modal-backdrop'))throw Error('Chiudi prima le finestre di modifica.');
         const identity=await drive.authorize();
         if(identity.permissionId!==s.account){drive.clear();throw Error('Account Drive diverso da quello associato');}
         await sync();
@@ -190,7 +193,7 @@ function installControls(user,s){
         if(!drive.valid()){notify('Ricollega Google Drive dalle Impostazioni.',true);return;}
         if(document.querySelector('.modal-backdrop'))throw Error('Chiudi prima le finestre di modifica.');
         await sync();
-      }else if(cmd==='backup'){await window.QuadraDriveBackup?.();notify('Backup Drive completato.');}
+      }else if(cmd==='backup'){await window.QuadraDriveBackup();notify('Backup Drive completato.');}
       else if(cmd==='config'||cmd==='logout'){
         if(!(await ask(cmd==='logout'?'Uscire da Quadra?':'Configurare un altro archivio?','Esporta un backup e controlla la sincronizzazione prima di cambiare archivio. I dati locali precedenti restano sul dispositivo.',[['Annulla',false],['Continua',true]])))return;
         clearTimeout(timer);clearInterval(interval);await queue;drive.clear();
@@ -202,7 +205,7 @@ function installControls(user,s){
   });
   window.addEventListener('online',()=>{if(s.auto)void sync('auto');});
   window.addEventListener('offline',()=>setStatus('Offline: le modifiche restano sul dispositivo.'));
-  if(s.mode==='drive'&&s.auto)interval=setInterval(()=>{if(document.visibilityState==='visible'&&!dirty&&drive.valid())void sync('auto');},60000);
+  if(s.mode==='drive'&&s.auto)interval=setInterval(()=>{if(document.visibilityState==='visible'&&!dirty&&drive.valid()&&!document.querySelector('.modal-backdrop'))void sync('auto');},60000);
   if(s.mode==='drive'&&!drive.ready&&navigator.onLine)void drive.prepare().catch(()=>{});
 }
 async function openArchive(user,raw,{connect,requireCache=false}){
@@ -228,6 +231,7 @@ async function openArchive(user,raw,{connect,requireCache=false}){
   if(requireCache&&!(await cacheExists()))throw Error('Su questo dispositivo non esiste ancora una copia: collega Google Drive.');
   if(!current(user,stamp))return;
   window.QuadraAccountNamespace=namespace;
+  window.QuadraAccountGuard=()=>current(user,stamp);
   root.innerHTML='<div class="boot">Quadra <p>Verifica archivio…</p></div>';
   activeUser=user;activeSettings=s;configuring=false;
   try{
@@ -270,7 +274,7 @@ if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js',{scope:
 }).catch(()=>{});
 setPersistence(auth,browserLocalPersistence).then(()=>{
   onAuthStateChanged(auth,async user=>{
-    if(opened||window.QuadraAccountNamespace){if(!user||user.uid!==uid){epoch++;drive.clear();root.replaceChildren();location.reload();}return;}
+    if(opened||window.QuadraAccountNamespace){if(!user||user.uid!==uid){epoch++;clearTimeout(timer);clearInterval(interval);drive.clear();root.replaceChildren();location.reload();}return;}
     if(!user){epoch++;login();return;}
     if(uid&&uid!==user.uid){epoch++;drive.clear();}
     try{await accountReady(user);}catch(e){fatal(e);}
