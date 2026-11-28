@@ -4,10 +4,12 @@ Questa fase pubblica soltanto il codice statico, non i dati finanziari. La PWA u
 
 ## Account e progetto
 1. Aprire https://vercel.com/signup e scegliere Hobby; collegare il proprio account GitHub.
-2. Add New > Project > Import Git Repository > Poppol0/Quadra. Concedere accesso solo a questo repository.
-3. Prima di Deploy configurare la production branch feat/web-pwa (Project Settings > Git o Environments > Production, secondo l'interfaccia); se la prima importazione mostra main senza impostazioni, non distribuire main: selezionare il ramo web appena disponibile o importare inizialmente la versione web con il flusso di Vercel per un branch.
-4. Framework Other, Root Directory radice del repository, Node.js 22.x. Install Command npm ci --ignore-scripts --prefix online. Build Command node scripts/build_target.mjs web. Output Directory dist/web. vercel.json contiene questi valori. Nessuna variabile o secret richiesti per questa fase.
-5. Deploy; aprire l'URL HTTPS assegnato da Vercel. Controllare che manifest.webmanifest e sw.js rispondano con successo. Non utilizzare URL di sottocartella.
+2. In **Add New → Project → Import Git Repository**, selezionare `Poppol0/Quadra`. Se viene chiesto un URL, usare `https://github.com/Poppol0/Quadra`. Se il repository non compare, concedere all'integrazione Vercel per GitHub accesso a `Poppol0/Quadra`.
+3. Impostare **Framework Preset** su `Other` e **Root Directory** sulla radice (`./`, valore predefinito). Usare Node.js `22.x`. I comandi sono già definiti in `vercel.json` sul ramo web. Se l'importazione richiede di inserirli manualmente, usare `npm ci --ignore-scripts --prefix online` per **Install Command**, `node scripts/build_target.mjs web` per **Build Command** e `dist/web` per **Output Directory**. Questa fase non richiede variabili di ambiente o secret.
+4. In **Settings → Environments → Production → Branch Tracking** salvare `feat/web-pwa`. Se l'importazione di un nuovo progetto propone soltanto `main`, si può creare prima un progetto vuoto con `vercel project create quadra-web` dopo `vercel login`, quindi collegare il repository da **Settings → Git** e impostare il ramo di produzione.
+5. Per avviare subito il primo deploy del ramo, aprire **Deployments → Create Deployment**, inserire `feat/web-pwa` nel campo **Git Reference** e confermare. Aprire il dominio HTTPS di produzione e verificare che `/`, `/manifest.webmanifest` e `/sw.js` rispondano con successo.
+
+[Documentazione Vercel per importazione, riferimenti Git e ramo di produzione](https://vercel.com/docs/git)
 
 ## Installare
 Chrome Android/Edge/Chrome desktop: menu Installa app/Aggiungi a schermata Home, se disponibile. iPhone: Safari > Condividi > Aggiungi alla schermata Home. Dopo il primo caricamento riuscito e l'installazione del service worker, verificare riapertura offline. I dati restano distinti per origine e profilo del browser; anteprime Vercel con URL diversi non condividono IndexedDB.
