@@ -1,0 +1,14 @@
+{
+  "name": "quadra-drive-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "firebase": "12.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  }
+}
