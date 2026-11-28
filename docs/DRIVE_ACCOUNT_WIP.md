@@ -1,0 +1,6 @@
+# Account e Drive (sviluppo in corso)
+Il modello e il client Drive sono in questo ramo di sviluppo. Non sono ancora collegati alla build web e non costituiscono una release. I test del modello sono eseguibili con node --test drive-web/model.test.mjs.
+Prossimi passi: login Firebase email/password e Google, wizard di configurazione e isolamento IndexedDB per account e archivio, gestione autorizzazione Drive e Picker, sincronizzazione e backup con revisioni immutabili, gestione aggiornamento PWA e migrazione. 
+Attenzione: drive.file limita la visibilità ai file autorizzati; la selezione di una cartella non garantisce accesso a tutti i file preesistenti. Occorre verificare visibilità e accesso fra dispositivi e selezionare esplicitamente gli archivi esistenti quando necessario. Nessuna sovrascrittura automatica. Non usare questo ramo con dati reali.
+Configurazioni necessarie: Firebase Auth email/password e Google, app Firebase Web, dominio autorizzato; Google Drive API e Google Picker API nello stesso progetto OAuth, chiave API pubblica con restrizioni di dominio/API, project number e client OAuth web con origine HTTPS Vercel. Non usare segreti privati nel frontend. 
+Il deploy di produzione rimane invariato finché non saranno completati configurazione, test e verifica reale.

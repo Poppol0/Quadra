@@ -1,0 +1,126 @@
+import {isId,PROTOCOL,parseGraph} from './model.mjs';
+const API='https://www.googleapis.com/drive/v3/';
+const MAX=200*1024*1024;
+const fields='id,name,mimeType,parents,version,trashed,size,appProperties,capabilities(canAddChildren,canDownload)';
+const folderMime='application/vnd.google-apps.folder';
+const scope='https://www.googleapis.com/auth/drive.file';
+function loadScript(src,ready){
+  if(ready())return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+    const s=document.createElement('script');s.src=src;s.async=true;
+    s.onload=()=>ready()?resolve():reject(new Error('Servizio Google non disponibile'));
+    s.onerror=()=>{s.remove();reject(new Error('Impossibile caricare il servizio Google'));};
+    document.head.append(s);
+  });
+}
+export class Drive {
+  constructor(config){this.config=config;this.token=null;this.expires=0;this.ready=false;}
+  async prepare(){
+    if(this.ready)return;
+    await Promise.all([loadScript('https://accounts.google.com/gsi/client',()=>!!window.google?.accounts?.oauth2),loadScript('https://apis.google.com/js/api.js',()=>!!window.gapi)]);
+    await new Promise((resolve,reject)=>gapi.load('picker',{callback:resolve,onerror:()=>reject(new Error('Picker non disponibile')),timeout:15000,ontimeout:()=>reject(new Error('Picker non disponibile'))}));
+    this.ready=true;
+  }
+  valid(){return !!this.token&&Date.now()<this.expires;}
+  clear(){this.token=null;this.expires=0;this.identity=null;}
+  async authorize(){
+    if(!this.ready)throw new Error('Carica i servizi Google prima di collegare Drive.');
+    if(!this.valid()){
+      const result=await new Promise((resolve,reject)=>{
+        const client=google.accounts.oauth2.initTokenClient({client_id:this.config.clientId,scope,include_granted_scopes:false,
+          callback:r=>r.error||!r.access_token?reject(new Error('Autorizzazione Drive non riuscita: '+(r.error||'token assente'))):resolve(r),
+          error_callback:()=>reject(new Error('Finestra Google chiusa o bloccata'))});
+        client.requestAccessToken({prompt:'select_account'});
+      });
+      if(!google.accounts.oauth2.hasGrantedAllScopes(result,scope))throw new Error('Autorizzazione Drive non concessa');
+      this.token=result.access_token;this.expires=Date.now()+Number(result.expires_in||0)*1000-60000;
+    }
+    const user=(await this.json('about?fields=user(permissionId,emailAddress,displayName)')).user;
+    if(!user?.permissionId)throw new Error('Impossibile identificare l’account Drive');
+    this.identity=user;return user;
+  }
+  async request(path,opts={}){
+    if(!this.valid())throw new Error('Collega nuovamente Google Drive');
+    const u=new URL(path,API);
+    if(u.origin!=='https://www.googleapis.com')throw new Error('Destinazione Drive non valida');
+    const headers=new Headers(opts.headers);headers.set('Authorization','Bearer '+this.token);
+    const response=await fetch(u,{...opts,headers,credentials:'omit',cache:'no-store',redirect:'error'});
+    if(response.status===401){this.clear();throw new Error('Autorizzazione Drive scaduta. Ricollega Google Drive.');}
+    if(!response.ok)throw new Error('Google Drive: richiesta non riuscita ('+response.status+'). Controlla autorizzazioni, quota e connessione.');
+    return response;
+  }
+  async json(path,opts){return (await this.request(path,opts)).json();}
+  async file(id){
+    if(!isId(id))throw new Error('ID Drive non valido');
+    return this.json('files/'+encodeURIComponent(id)+'?fields='+encodeURIComponent(fields));
+  }
+  async folder(id){
+    const f=await this.file(id);
+    if(f.trashed||f.mimeType!==folderMime||f.capabilities?.canAddChildren!==true)throw new Error('Scegli una cartella accessibile in scrittura nel tuo Drive.');
+    return {id:f.id,name:f.name};
+  }
+  async pick(kind='folder'){
+    if(!this.valid())throw new Error('Collega prima Drive');
+    const picker=google.picker;
+    const view=new picker.DocsView(picker.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(kind==='folder');
+    if(kind==='folder')view.setMimeTypes(folderMime);
+    else view.setMimeTypes('application/zip,application/x-zip-compressed,application/octet-stream');
+    const id=await new Promise((resolve,reject)=>{
+      const p=new picker.PickerBuilder().setDeveloperKey(this.config.apiKey).setAppId(this.config.appId)
+        .setOAuthToken(this.token).setOrigin(location.origin).addView(view)
+        .setTitle(kind==='folder'?'Scegli la cartella Quadra':'Scegli un archivio ZIP')
+        .setCallback(r=>{
+          if(r.action===picker.Action.CANCEL)resolve(null);
+          else if(r.action===picker.Action.PICKED){const id=r.docs?.[0]?.id;isId(id)?resolve(id):reject(new Error('Selezione non valida'));}
+        }).build();
+      p.setVisible(true);
+    });
+    if(!id)return null;
+    return kind==='folder'?this.folder(id):this.file(id);
+  }
+  async createFolder(name){
+    const f=await this.json('files?fields=id',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,mimeType:folderMime})});
+    return this.folder(f.id);
+  }
+  async graph(folder){
+    await this.folder(folder);
+    const files=[];let page;
+    do{
+      const q=new URLSearchParams({q:"'"+folder+"' in parents and trashed = false",fields:'nextPageToken,incompleteSearch,files('+fields+')',pageSize:'1000'});
+      if(page)q.set('pageToken',page);
+      const list=await this.json('files?'+q);
+      if(list.incompleteSearch)throw new Error('Ricerca Drive incompleta. Nessun archivio modificato.');
+      files.push(...(list.files||[]));page=list.nextPageToken;
+      if(files.length>10000)throw new Error('Troppe revisioni: serve una verifica manuale della cartella.');
+    }while(page);
+    return parseGraph(files,folder);
+  }
+  async download(file){
+    const before=await this.file(file.id);
+    if(before.trashed||String(before.version)!==String(file.version)||Number(before.size)>MAX||before.capabilities?.canDownload===false)throw new Error('Archivio Drive cambiato o non scaricabile');
+    const blob=await (await this.request('files/'+encodeURIComponent(file.id)+'?alt=media')).blob();
+    if(blob.size>MAX||!blob.size)throw new Error('Archivio oltre i limiti consentiti');
+    const after=await this.file(file.id);
+    if(String(after.version)!==String(before.version))throw new Error('Archivio modificato durante il download');
+    return blob;
+  }
+  async upload(folder,name,blob,appProperties={}){
+    if(!blob.size||blob.size>MAX)throw new Error('ZIP oltre 200 MB: esporta e gestisci manualmente');
+    await this.folder(folder);
+    const metadata={name,parents:[folder],mimeType:'application/zip',appProperties};
+    const r=await this.request('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields='+encodeURIComponent(fields),{
+      method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':'application/zip','X-Upload-Content-Length':String(blob.size)},body:JSON.stringify(metadata)});
+    const url=r.headers.get('Location');
+    if(!url||new URL(url).origin!=='https://www.googleapis.com')throw new Error('Sessione di caricamento Drive non disponibile');
+    const result=await (await this.request(url,{method:'PUT',headers:{'Content-Type':'application/zip'},body:blob})).json();
+    if(!isId(result.id)||!result.version||!result.parents?.includes(folder)||Number(result.size)!==blob.size)throw new Error('Caricamento non confermato: controlla le revisioni prima di riprovare');
+    return result;
+  }
+  publish(folder,blob,hash,parent,operation){
+    return this.upload(folder,'Quadra-revisione-'+operation+'.zip',blob,{quadraProtocol:PROTOCOL,quadraHash:hash,quadraParent:parent||''});
+  }
+  backup(folder,blob,hash){
+    const name='Quadra_backup_'+new Date().toISOString().replace(/[:.]/g,'-')+'_'+crypto.randomUUID()+'.zip';
+    return this.upload(folder,name,blob,{quadraBackup:'v1',quadraHash:hash});
+  }
+}
