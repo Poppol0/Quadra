@@ -163,8 +163,10 @@ export class Drive {
     if(!isId(result.id)||!result.version||!result.parents?.includes(folder)||Number(result.size)!==blob.size)throw new Error('Caricamento non confermato: controlla le revisioni prima di riprovare');
     return result;
   }
-  publish(folder,blob,hash,parent,operation){
-    return this.upload(folder,'Quadra-revisione-'+operation+'.zip',blob,{quadraProtocol:PROTOCOL,quadraHash:hash,quadraParent:parent?.id||'',quadraParentVersion:String(parent?.version||'0')});
+  publish(folder,blob,hash,parent,operation,second=null){
+    const props={quadraProtocol:PROTOCOL,quadraHash:hash,quadraParent:parent?.id||'',quadraParentVersion:String(parent?.version||'0')};
+    if(second){if(!parent||!isId(second.id)||second.id===parent.id||!/^\d+$/.test(String(second.version)))throw Error('Secondo predecessore non valido');props.quadraMergeParent=second.id;props.quadraMergeVersion=String(second.version);}
+    return this.upload(folder,'Quadra-revisione-'+operation+'.zip',blob,props);
   }
   backup(folder,blob,hash){
     const name='Quadra_backup_'+new Date().toISOString().replace(/[:.]/g,'-')+'_'+crypto.randomUUID()+'.zip';

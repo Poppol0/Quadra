@@ -308,7 +308,7 @@ function confirmation(kind){
   if(kind==='choice')return ask('Sono disponibili due copie','Le copie sono diverse. Usare Drive conserva una copia di recupero locale. Usare i dati locali crea una nuova revisione su Drive senza cancellare la precedente. Controlla i dati prima di scegliere.',[['Annulla',null],['Usa Drive','pull'],['Pubblica copia locale','push']]);
   return ask('Aggiornare dalla copia Drive?','Salva o annulla eventuali modifiche non ancora confermate. La copia locale precedente viene conservata per il recupero.',[['Annulla',false],['Aggiorna',true]]);
 }
-const statuses={synced:'Sincronizzato',multiple:'Conflitto: più revisioni su Drive. Nessuna copia è stata eliminata. Esporta i dati e verifica le revisioni.',missing:'Archivio o revisione non più visibile. Nessun dato sovrascritto.',choice:'Copie diverse: premi Sincronizza per scegliere esplicitamente.',new:'Archivio Drive non inizializzato: premi Sincronizza per confermare.', 'remote-pending':'Nuove modifiche su Drive: premi Sincronizza per aggiornare.', 'local-pending':'Modifiche locali in attesa di invio.'};
+const statuses={synced:'Sincronizzato',multiple:'Conflitto: più revisioni su Drive. Nessuna copia è stata eliminata. Esporta i dati e verifica le revisioni.',missing:'Archivio o revisione non più visibile. Nessun dato sovrascritto.',choice:'Copie diverse: premi Sincronizza per scegliere esplicitamente.',new:'Archivio Drive non inizializzato: premi Sincronizza per confermare.', 'remote-pending':'Aggiornamento in attesa: chiudi eventuali finestre di modifica o premi Sincronizza.', 'local-pending':'Modifiche locali in attesa di invio.'};
 const driveConnected=()=>!!(activeSettings?.mode==='drive'&&drive.valid()&&drive.identity?.permissionId===activeSettings.account);
 function refreshIndicators(){
   for(const n of document.querySelectorAll('[data-account-status]'))if(n.textContent!==statusText)n.textContent=statusText;
@@ -324,11 +324,12 @@ function serial(fn){const next=queue.catch(()=>{}).then(fn);queue=next.catch(()=
 function sync(mode='manual'){
   return serial(async()=>{
     if(!engine)return {status:'local'};
+    if(mode==='auto'&&document.querySelector('.modal-backdrop'))return {status:'remote-pending'};
     if(!driveConnected()&&!(activeSettings?.mode==='drive'&&await restoreDriveSession(activeUser,activeSettings,epoch))){setStatus('Cartelle Drive memorizzate. Copia locale attiva; premi Sincronizza per ricollegarti.');return {status:'offline'};}
     setStatus('Sincronizzazione in corso…');
     try{
       const result=await engine.sync(mode,confirmation);
-      setStatus(statuses[result.status]||result.status);
+      setStatus(result.merged?'Sincronizzato: movimenti indipendenti unificati.':statuses[result.status]||result.status);
       if(result.pulled&&mode!=='startup'&&mode!=='resume')await window.QuadraOnlineReload?.();
       if(result.status==='synced'&&activeSettings.auto&&mode!=='startup'&&mode!=='resume'){
         try{await engine.backup({automatic:true});}catch(e){setStatus('Dati sincronizzati; backup non riuscito: '+errText(e));}
@@ -410,7 +411,8 @@ function installControls(user,s){
       if(s.auto&&!dirty&&!document.querySelector('.modal-backdrop'))void sync('auto');
       else if(!driveConnected())refreshIndicators();
     };
-    interval=setInterval(refreshConnection,60000);
+    interval=setInterval(refreshConnection,20000);
+    window.addEventListener('focus',refreshConnection);
     document.addEventListener('visibilitychange',refreshConnection);
     if(!drive.tokenReady&&navigator.onLine)void drive.prepareToken().catch(()=>{});
   }
@@ -436,7 +438,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
     store={current:()=>browser.current(),read:k=>browser.access('readonly',(st,done)=>{st.get(k).onsuccess=e=>done(e.target.result);}),write:(k,v)=>browser.access('readwrite',st=>st.put(v,k)),checkpoint:()=>browser.checkpoint(),replace:(r,rev)=>browser.save(r.state,{documents:r.documents},rev,{fromDisk:true})};
     if(s.mode==='drive'){
       rememberDriveSession(user,s);
-      engine=new ArchiveSync({drive,store,codec:window.QuadraData,settings:s,guard:()=>current(user,stamp)});
+      engine=new ArchiveSync({drive,store,codec:window.QuadraData,settings:s,guard:()=>current(user,stamp),canApply:()=>!document.querySelector('.modal-backdrop')});
       if(connect){
         const result=await sync('startup');
         if(result.status!=='synced'&&!(await ask('Sincronizzazione non completata',statuses[result.status]||statusText,[['Riprova configurazione',false],['Apri solo copia locale',true]])))throw Error('Apertura annullata. Nessun archivio Drive sovrascritto.');

@@ -14,24 +14,31 @@ export function parseGraph(files,folderId){
     if(marked){
       if(!/^Quadra-revisione-[A-Za-z0-9_-]+\.zip$/.test(f.name)||!isHash(p.quadraHash)||typeof p.quadraParent!=='string'||(p.quadraParent!==''&&!isId(p.quadraParent))||p.quadraParent===f.id)throw new Error('Revisione Drive non valida');
       if(p.quadraParent && !/^\d+$/.test(p.quadraParentVersion||''))throw new Error('Versione del predecessore mancante');
-      byId.set(f.id,{...f,hash:p.quadraHash,parent:p.quadraParent||null,parentVersion:p.quadraParentVersion||'0',legacy:false});
+      const extra=p.quadraMergeParent,extraVersion=p.quadraMergeVersion;
+      if((extra!==undefined||extraVersion!==undefined)&&(!p.quadraParent||!isId(extra)||extra===p.quadraParent||extra===f.id||typeof extraVersion!=='string'||!/^\d+$/.test(extraVersion)))throw Error('Secondo predecessore non valido');
+      const revisionParents=p.quadraParent?[{id:p.quadraParent,version:p.quadraParentVersion}]:[];
+      if(extra)revisionParents.push({id:extra,version:extraVersion});
+      byId.set(f.id,{...f,hash:p.quadraHash,parent:p.quadraParent||null,parentVersion:p.quadraParentVersion||'0',revisionParents,legacy:false});
     }else{
       // A single old archive can be read explicitly; it is never modified.
       if(f.name!=='Quadra.zip')throw new Error('Archivio Quadra non riconosciuto: sposta manualmente le copie storiche in Backup o scegli una cartella dedicata.');
-      byId.set(f.id,{...f,parent:null,legacy:true});
+      byId.set(f.id,{...f,parent:null,revisionParents:[],legacy:true});
     }
   }
+  const pending=new Map(),children=new Map();
   for(const node of byId.values()){
-    if(node.parent){
-      if(!byId.has(node.parent))throw new Error('Cronologia incompleta: una revisione precedente non è visibile. Nessuna scrittura.');
-      if(String(byId.get(node.parent).version)!==node.parentVersion)throw new Error('Revisione precedente modificata: cronologia non affidabile');
-      parents.add(node.parent);
+    pending.set(node.id,node.revisionParents.length);
+    for(const p of node.revisionParents){
+      if(!byId.has(p.id))throw new Error('Cronologia incompleta: una revisione precedente non è visibile. Nessuna scrittura.');
+      if(String(byId.get(p.id).version)!==p.version)throw new Error('Revisione precedente modificata: cronologia non affidabile');
+      parents.add(p.id);const list=children.get(p.id)||[];list.push(node.id);children.set(p.id,list);
     }
   }
-  for(const node of byId.values()){
-    const seen=new Set();let n=node;
-    while(n){if(seen.has(n.id))throw new Error('Cronologia Drive circolare');seen.add(n.id);n=n.parent?byId.get(n.parent):null;}
+  const ready=[...pending].filter(([,n])=>n===0).map(([id])=>id);let visited=0;
+  for(let i=0;i<ready.length;i++){
+    visited++;for(const id of children.get(ready[i])||[]){const n=pending.get(id)-1;pending.set(id,n);if(!n)ready.push(id);}
   }
+  if(visited!==byId.size)throw Error('Cronologia Drive circolare');
   const heads=[...byId.values()].filter(f=>!parents.has(f.id));
   if(byId.size&&!heads.length)throw new Error('Cronologia Drive senza revisione corrente');
   return {byId,heads};
@@ -48,7 +55,7 @@ export function chooseAction({graph,base,localHash,remoteHash,mode}){
   if(base&&base.id===remote.id&&String(base.version)!==String(remote.version))return 'missing';
   if(localHash===remoteHash)return 'equal';
   if(!base)return 'choice';
-  if(localHash===base.hash&&remote.id!==base.id)return mode==='auto'?'remote-pending':'pull';
+  if(localHash===base.hash&&remote.id!==base.id)return 'pull';
   if(remote.id===base.id&&remoteHash===base.hash)return 'push';
   return 'choice';
 }

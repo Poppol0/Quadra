@@ -59,3 +59,12 @@ test('backup content mismatch is never marked verified',async()=>{
 
 test('resume never initializes an empty Drive automatically',async()=>{const f=fixture();assert.equal((await f.sync.sync('resume')).status,'new');assert.equal(f.stats().uploads,0);});
 test('resume never overwrites another archive without a common base',async()=>{const f=fixture({remote:'b'});assert.equal((await f.sync.sync('resume')).status,'choice');assert.equal(f.stats().uploads,0);});
+
+test('automatic download checkpoints a clean local copy',async()=>{
+  const f=fixture({remote:'a',base:{id:'r1',version:'1',hash:h('a')}});f.add('r2','b',f.files[0]);
+  const r=await f.sync.sync('auto');assert.equal(r.status,'synced');assert.equal(r.pulled,true);assert.equal(f.stats().copies,1);
+});
+test('background pull never replaces data with an open editor',async()=>{
+  const f=fixture({remote:'a',base:{id:'r1',version:'1',hash:h('a')}});f.add('r2','b',f.files[0]);f.sync.canApply=()=>false;
+  assert.equal((await f.sync.sync('auto')).status,'remote-pending');assert.equal(f.stats().copies,0);
+});
