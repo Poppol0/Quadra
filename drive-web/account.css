@@ -31,3 +31,9 @@
 .account-settings-legal a{text-decoration:underline;text-underline-offset:3px}
 @media(max-width:610px){.account-settings-identity,.account-settings-folders{grid-template-columns:1fr}.account-settings-section{margin-top:18px;padding-top:16px}.account-settings-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.account-settings-actions .btn{min-width:0;min-height:44px;padding:10px 8px;font-size:12px}}
 @media(max-width:340px){.account-settings-actions{grid-template-columns:1fr}}
+
+/* Busy indicators do not replace the accessible button label. */
+button[aria-busy="true"]::before{content:"";display:inline-block;flex:none;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-2px;margin-right:8px;animation:quadra-spin .75s linear infinite}
+@keyframes quadra-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){button[aria-busy="true"]::before{animation:none;border-right-color:currentColor;border-bottom-color:transparent}}
+[data-discovery]{min-height:1.3em;font-size:13px;overflow-wrap:anywhere}

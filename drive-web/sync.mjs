@@ -87,13 +87,15 @@ export class ArchiveSync {
     const base=await this.store.read('drive-base'),localHash=await this.codec.fingerprint(local);
     const graph=await this.drive.graph(this.settings.data.id);
     this.check();
+    if(mode==='initialize'&&(graph.heads.length||base))return {status:'choice'};
+    if(mode==='recover'&&(graph.heads.length!==1||base))return {status:graph.heads.length>1?'multiple':graph.heads.length?'choice':'missing'};
     if(graph.heads.length>1)return this.fork(local,localHash,base,graph);
     const head=graph.heads[0];
     let remote;
     const same=!!(head&&base&&head.id===base.id&&String(head.version)===String(base.version)&&(!head.hash||head.hash===base.hash));
     if(head&&!same)remote=await this.remote(head);
     const remoteHash=same?base.hash:remote?.hash;
-    let action=chooseAction({graph,base,localHash,remoteHash,mode});
+    let action=mode==='recover'?'pull':chooseAction({graph,base,localHash,remoteHash,mode});
     if(action==='missing'||action==='remote-pending')return {status:action};
     if(action==='new'){
       if(mode==='auto'||mode==='resume'||!(await confirm('new',{})))return {status:'new'};

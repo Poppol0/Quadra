@@ -68,3 +68,7 @@ test('background pull never replaces data with an open editor',async()=>{
   const f=fixture({remote:'a',base:{id:'r1',version:'1',hash:h('a')}});f.add('r2','b',f.files[0]);f.sync.canApply=()=>false;
   assert.equal((await f.sync.sync('auto')).status,'remote-pending');assert.equal(f.stats().copies,0);
 });
+
+test('explicit new archive never overwrites a folder with data',async()=>{const f=fixture({remote:'b'});assert.equal((await f.sync.sync('initialize')).status,'choice');assert.equal(f.stats().uploads,0);});
+test('explicit recovery does not initialize an empty folder',async()=>{const f=fixture();assert.equal((await f.sync.sync('recover')).status,'missing');assert.equal(f.stats().uploads,0);});
+test('explicit recovery reads existing head without uploading blank archive',async()=>{const f=fixture({remote:'b'});assert.equal((await f.sync.sync('recover')).pulled,true);assert.equal(f.stats().uploads,0);assert.equal((await f.store.current()).state.hash,h('b'));});

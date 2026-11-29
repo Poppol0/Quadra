@@ -102,16 +102,16 @@ export function createHandler({env=process.env,fetcher=fetch,clock=nowSeconds,au
       if(!cfg)return redirect('unavailable',[clear(FLOW)]);
       try{
         const f=unseal(cfg.key,FLOW,cookies(req,FLOW));
-        if(!f||f.exp<=now||!same(f.state,url.searchParams.get('state'))||!validId(f.account)||typeof f.uid!=='string'||!f.uid||!validToken(f.verifier))fail(400,'invalid_state');
+        if(!f||f.exp<=now||!same(f.state,url.searchParams.get('state'))||!(validId(f.account)||(f.setup===true&&f.account===null))||typeof f.uid!=='string'||!f.uid||!validToken(f.verifier))fail(400,'invalid_state');
         if(url.searchParams.has('error'))return redirect('cancelled',[clear(FLOW)]);
         const code=url.searchParams.get('code');if(!validToken(code))fail(400,'invalid_code');
         const t=await tokenRequest(cfg,{grant_type:'authorization_code',code,redirect_uri:ENDPOINT,code_verifier:f.verifier},fetcher);
         if(!validToken(t.refresh_token))fail(409,'refresh_required');
         const account=await driveIdentity(t.access_token,fetcher);
-        if(account!==f.account)fail(409,'wrong_account');
+        if(f.account!==null&&account!==f.account)fail(409,'wrong_account');
         const reported=Number(t.refresh_token_expires_in);
         const duration=Number.isFinite(reported)&&reported>0?Math.min(TTL,reported):TTL;
-        const entry={uid:f.uid,account,refresh:t.refresh_token,exp:now+duration,persist:f.persist===true};
+        const entry={uid:f.uid,account,refresh:t.refresh_token,exp:now+duration,persist:f.persist===true,...(f.setup===true?{setupUntil:now+FLOW_TTL}:{})};
         return redirect('linked',[clear(FLOW),cookie(SESSION,seal(cfg.key,SESSION,entry),entry.persist?duration:undefined)]);
       }catch(e){return redirect(e instanceof HttpError?e.code:'unavailable',[clear(FLOW)]);}
     }
@@ -123,18 +123,19 @@ export function createHandler({env=process.env,fetcher=fetch,clock=nowSeconds,au
       if(b.action==='forget')return json({ok:true},200,[clear(FLOW),clear(SESSION)]);
       if(!cfg)fail(503,'not_configured');
       const uid=await authenticate(req,cfg,fetcher,now);
-      if(!validId(b.account))fail(400,'invalid_account');
-      if(b.action==='start'){
+      const setup=b.action==='start-setup'||b.action==='renew-setup';
+      if(!setup&&!validId(b.account))fail(400,'invalid_account');
+      if(b.action==='start'||b.action==='start-setup'){
         const state=randomBytes(32).toString('base64url'),verifier=randomBytes(48).toString('base64url');
-        const f={uid,account:b.account,state,verifier,exp:now+FLOW_TTL,persist:b.persist===true};
+        const f={uid,account:setup?null:b.account,state,verifier,exp:now+FLOW_TTL,persist:b.persist===true,setup};
         const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');
         u.search=new URLSearchParams({client_id:cfg.client,redirect_uri:ENDPOINT,response_type:'code',scope:SCOPE,access_type:'offline',prompt:'consent',include_granted_scopes:'false',state,code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'}).toString();
         if(typeof b.hint==='string'&&b.hint.length<=254&&/^[^\s@]+@[^\s@]+$/.test(b.hint))u.searchParams.set('login_hint',b.hint);
         return json({url:u.href},200,[cookie(FLOW,seal(cfg.key,FLOW,f),FLOW_TTL)]);
       }
-      if(b.action!=='renew')fail(400,'invalid_action');
+      if(b.action!=='renew'&&b.action!=='renew-setup')fail(400,'invalid_action');
       const saved=unseal(cfg.key,SESSION,cookies(req,SESSION));
-      if(!saved||saved.uid!==uid||saved.account!==b.account||!validToken(saved.refresh)||!Number.isFinite(saved.exp)||saved.exp<=now)return json({error:'reauthorize'},409);
+      if(!saved||saved.uid!==uid||!validId(saved.account)||(setup?(!Number.isFinite(saved.setupUntil)||saved.setupUntil<=now):saved.account!==b.account)||!validToken(saved.refresh)||!Number.isFinite(saved.exp)||saved.exp<=now)return json({error:'reauthorize'},409);
       try{
         const t=await tokenRequest(cfg,{grant_type:'refresh_token',refresh_token:saved.refresh},fetcher);
         const account=await driveIdentity(t.access_token,fetcher);

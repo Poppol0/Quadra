@@ -109,6 +109,20 @@ export class Drive {
     const f=await this.json('files?fields=id',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,mimeType:folderMime})});
     return this.folder(f.id);
   }
+  async findFolders(name){
+    if(!['Quadra - Dati','Quadra - Backup'].includes(name))throw Error('Nome cartella non valido');
+    const result=[];let page;
+    do{
+      const q=new URLSearchParams({q:"trashed = false and mimeType = '"+folderMime+"' and name = '"+name+"'",fields:'nextPageToken,incompleteSearch,files(id,name,mimeType,trashed,capabilities(canAddChildren))',pageSize:'100'});
+      if(page)q.set('pageToken',page);
+      const list=await this.json('files?'+q);
+      if(list.incompleteSearch)throw Error('Ricerca Drive incompleta');
+      result.push(...(list.files||[]));
+      if(result.length>100||result.some(f=>!isId(f.id)||f.name!==name||f.trashed||f.mimeType!==folderMime))throw Error('Risultati cartelle non validi o ambigui');
+      page=list.nextPageToken;
+    }while(page);
+    return result;
+  }
   async graph(folder){
     await this.folder(folder);
     const files=[];let page;

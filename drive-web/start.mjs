@@ -1,6 +1,7 @@
 import {initializeApp} from 'firebase/app';
 import {getAuth,setPersistence,browserLocalPersistence,browserSessionPersistence,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,sendEmailVerification,sendPasswordResetEmail,reload,signOut} from 'firebase/auth';
 import {Drive} from './drive.mjs';
+import {automaticFolders} from './onboarding.mjs';
 import {createLongDriveClient} from './long-drive.mjs';
 import {cachedArchiveExists} from './resume.mjs';
 import {renderAccountPanel} from './account-panel.mjs';
@@ -15,16 +16,16 @@ const config=__QUADRA_FIREBASE__,driveConfig=__QUADRA_DRIVE__,scripts=__QUADRA_S
 const mode=googleMode({protocol:location.protocol,hostname:location.hostname,search:location.search,userAgent:navigator.userAgent,platform:navigator.platform,maxTouchPoints:navigator.maxTouchPoints});
 const auth=getAuth(initializeApp(googleAuthConfig(config,mode))),root=document.getElementById('app'),drive=new Drive(driveConfig);
 let uid=null,epoch=0,opened=false,loading=false,configuring=false,activeSettings=null,engine=null,store=null,folderEngine=null;
-let queue=Promise.resolve(),timer=null,interval=null,dirty=false,statusText='Non sincronizzato',activeUser=null;
+let queue=Promise.resolve(),timer=null,interval=null,dirty=false,syncBusy=false,autoQueued=false,statusText='Non sincronizzato',activeUser=null;
 const errText=authError;
 let redirectError=null,freshLogin=false;
 const longDrive=createLongDriveClient(window.fetch.bind(window));
-const rememberKey='quadra-remember-device-v1';
+const rememberKey='quadra-remember-device-v1',setupKey='quadra-drive-setup-v1';
 const rememberDevice=()=>localStorage.getItem(rememberKey)!=='0';
 let renewal=null,renewAfter=0,longConnected=false,longEnabled=false;
 const callbackResult=new URL(location.href).searchParams.get('drive');
 if(callbackResult){const u=new URL(location.href);u.searchParams.delete('drive');history.replaceState(null,'',u.href);}
-async function logout(){drive.clear();clearDriveSessions(sessionStorage);localStorage.setItem('quadra-drive-logout-v1','1');await longDrive.forget();await signOut(auth);}
+async function logout(){sessionStorage.removeItem(setupKey);drive.clear();clearDriveSessions(sessionStorage);localStorage.setItem('quadra-drive-logout-v1','1');await longDrive.forget();await signOut(auth);}
 async function setRemember(remember){localStorage.setItem(rememberKey,remember?'1':'0');await setPersistence(auth,remember?browserLocalPersistence:browserSessionPersistence);if(!remember)await longDrive.forget();}
 const current=(user,stamp)=>auth.currentUser?.uid===user.uid&&epoch===stamp;
 const check=()=>{if(!opened||!activeUser||auth.currentUser?.uid!==activeUser.uid)throw Error('Sessione terminata');};
@@ -38,29 +39,25 @@ function busyUI(fn){
   return async e=>{
     if(loading)return;
     loading=true;
+    const target=e?.submitter||e?.currentTarget;
+    if(target?.tagName==='BUTTON')target.setAttribute('aria-busy','true');
     const controls=[...root.querySelectorAll('button,input,select')].filter(el=>!el.disabled);
     controls.forEach(el=>el.disabled=true);
-    try{await fn(e);}catch(err){failure(err);}finally{loading=false;controls.forEach(el=>{if(el.isConnected)el.disabled=false;});}
+    try{await fn(e);}catch(err){failure(err);}finally{loading=false;target?.removeAttribute?.('aria-busy');controls.forEach(el=>{if(el.isConnected)el.disabled=false;});}
   };
 }
 function login(){
   freshLogin=true;
   opened=false;uid=null;activeUser=null;drive.clear();clearDriveSessions(sessionStorage);
   root.innerHTML=baseHTML('PASSAGGIO 1 DI 3','Accedi al tuo spazio',
-    '<p>I tuoi conti restano sul dispositivo o nel tuo Google Drive.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><label class="account-check"><input type="checkbox" name="remember" checked> Rimani connesso su questo dispositivo</label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button><button type="button" class="btn ghost" data-google-alternate hidden></button><p class="welcome-note" data-google-help></p></form><p class="welcome-note">Quadra è in collaudo. Utilizza solo dati fittizi.</p>');
+    '<p>Accedi con Google oppure con email e password. Poi scegli dove conservare i tuoi conti.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><label class="account-check"><input type="checkbox" name="remember" checked> Rimani connesso su questo dispositivo</label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button></form><p class="welcome-note">Quadra è in collaudo. Utilizza solo dati fittizi.</p>');
   const form=root.querySelector('form'),email=()=>form.elements.email.value.trim(),password=()=>form.elements.password.value;
-  form.onsubmit=e=>{e.preventDefault();void busyUI(async()=>{await setRemember(form.elements.remember.checked);await signInWithEmailAndPassword(auth,email(),password());})();};
+  form.onsubmit=e=>{e.preventDefault();void busyUI(async()=>{await setRemember(form.elements.remember.checked);await signInWithEmailAndPassword(auth,email(),password());})(e);};
   button('create',()=>{if(!loading)register(email(),form.elements.remember.checked);});
   button('reset',busyUI(async()=>{
     if(!email()||!email().includes('@'))throw Error('Inserisci un indirizzo email valido');
     await sendPasswordResetEmail(auth,email());message('Se l’account esiste, riceverai le istruzioni per reimpostare la password.');
   }));
-  const alt=root.querySelector('[data-google-alternate]'),help=root.querySelector('[data-google-help]');
-  if(location.protocol==='https:'&&location.hostname===PRODUCTION_HOST){
-    alt.hidden=false;alt.textContent=mode==='redirect'?'Usa finestra popup':'Accesso Google senza popup';
-    alt.onclick=()=>{if(loading)return;const url=new URL(location.href);url.searchParams.set('google',mode==='redirect'?'popup':'redirect');location.assign(url.href);};
-  }
-  help.textContent=mode==='redirect'?'Accedi nella pagina Google e torna a Quadra. Se hai aperto il link dentro un’altra app, aprilo direttamente in Safari o Chrome.':'Se Google non si apre, usa Safari o Chrome e prova l’accesso senza popup.';
   button('google',busyUI(async()=>{
     await setRemember(form.elements.remember.checked);
     const provider=new GoogleAuthProvider();
@@ -94,12 +91,90 @@ function verify(user){
 function chooseStorage(user,old=null){
   configuring=true;
   root.innerHTML=baseHTML('PASSAGGIO 2 DI 3','Dove vuoi conservare i dati?',
-    '<div class="welcome-options"><div><strong>Google Drive</strong><p>Conserva dati, documenti e backup nelle tue cartelle. Sincronizza i dispositivi quando sei online.</p></div><div><strong>Cartelle del dispositivo</strong><p>Scegli cartelle dati e backup se il browser consente l’accesso ai file. Altrimenti usa la memoria privata del browser ed esporta ZIP.</p></div></div><div class="welcome-actions"><button class="btn primary" data-drive>Usa Google Drive</button><button class="btn" data-folder>Scegli cartelle del dispositivo</button><button class="btn" data-local>Solo memoria del browser</button><button class="btn ghost" data-logout>Esci</button></div><p class="welcome-note">La scelta della cartella non trasferisce automaticamente archivi precedenti. Puoi ripristinare un backup ZIP completo dalle Impostazioni.</p>');
-  button('drive',()=>void folderWizard(user,old));
-  button('folder',()=>{if(!loading)folderLocalWizard(user,old);});
-  if(!supportsFolders()){button('folder',()=>{}).disabled=true;const note=document.createElement('p');note.className='welcome-note';note.textContent='Questo browser non permette di scegliere cartelle in scrittura. Usa Google Drive oppure esporta ZIP manualmente tramite il gestore file.';root.querySelector('.welcome-actions').prepend(note);}
-  button('local',busyUI(()=>openArchive(user,{mode:'local'},{connect:false})));
+    '<p>Scegli come conservare il tuo archivio e se hai già dati da recuperare.</p><form class="welcome-actions" id="storage-choice"><label>Archiviazione<select name="storage"><option value="drive">Google Drive</option><option value="local">Browser (solo questo dispositivo)</option><option value="db" disabled>Database cloud — non ancora disponibile</option></select></label><label>Dati da recuperare<select name="existing"><option value="yes">Sì, ho già dati</option><option value="no">No, inizio da zero</option></select></label><p data-storage-note class="welcome-note"></p><button type="submit" class="btn primary">Continua</button><button type="button" class="btn ghost" data-advanced>Configurazione avanzata</button><button type="button" class="btn ghost" data-logout>Esci</button></form>');
+  const form=root.querySelector('form'),note=root.querySelector('[data-storage-note]');
+  form.elements.storage.value=old?.mode==='local'?'local':'drive';
+  form.elements.existing.value=old?'yes':'no';
+  function describe(){note.textContent=form.elements.storage.value==='drive'?'Quadra cercherà le cartelle dati e backup. Google può chiederti il consenso; solo se le cartelle non sono identificabili servirà una selezione manuale.':'I dati restano nel browser. Puoi recuperare un backup ZIP o iniziare un archivio nuovo.';}
+  form.onchange=describe;describe();
+  form.onsubmit=e=>{e.preventDefault();void busyUI(async()=>{
+    const recover=form.elements.existing.value==='yes';
+    if(form.elements.storage.value==='local'){await localSetup(user,old,recover);return;}
+    if(form.elements.storage.value==='drive'){await driveSetup(user,old,recover);return;}
+    throw Error('Database cloud non ancora disponibile.');
+  })(e);};
+  button('advanced',()=>{if(!loading)advancedStorage(user,old);});
   button('logout',busyUI(()=>logout()));
+}
+function advancedStorage(user,old){
+  root.innerHTML=baseHTML('CONFIGURAZIONE AVANZATA','Configura un archivio',
+    '<p>Usa questa schermata solo per scegliere cartelle personalizzate o autorizzare file Drive che Quadra non riesce a individuare.</p><div class="welcome-actions"><button class="btn" data-drive>Seleziona cartelle Google Drive</button><button class="btn" data-folder>Scegli cartelle del dispositivo</button><button class="btn ghost" data-back>Indietro</button></div>');
+  button('drive',()=>void folderWizard(user,old));
+  button('folder',()=>folderLocalWizard(user,old)).disabled=!supportsFolders();
+  button('back',()=>chooseStorage(user,old));
+}
+async function localSetup(user,old,recover){
+  const stamp=epoch,s={mode:'local'},cached=await cachedArchiveExists(indexedDB,archiveNamespace(config.projectId,user.uid,s)).catch(()=>false);
+  if(!current(user,stamp))return;
+  if(!recover){
+    if(cached){if(!(await ask('Archivio già presente','In questo browser esiste già una copia. Aprila senza cancellare i dati.',[['Indietro',false],['Apri archivio',true]])))return;}
+    await openArchive(user,s,{connect:false});return;
+  }
+  root.innerHTML=baseHTML('RECUPERA DATI','Recupera il tuo archivio',
+    '<p>Scegli un backup ZIP di Quadra oppure apri i dati già presenti nel browser.</p><form class="welcome-actions"><label>Backup ZIP<input type="file" name="archive" accept=".zip,application/zip"></label><button class="btn primary" type="submit">Recupera backup</button><button type="button" class="btn" data-existing>Usa dati del browser</button><button type="button" class="btn ghost" data-back>Indietro</button></form>');
+  const form=root.querySelector('form');
+  form.onsubmit=e=>{e.preventDefault();void busyUI(async()=>{
+    const archive=form.elements.archive.files[0];if(!archive)throw Error('Seleziona un backup ZIP.');
+    if(cached&&!(await ask('Ripristinare il backup?','La copia precedente sarà conservata per il recupero.',[['Annulla',false],['Ripristina',true]])))return;
+    await openArchive(user,s,{connect:false,archive});
+  })(e);};
+  button('existing',busyUI(()=>openArchive(user,s,{connect:false,requireCache:true}))).disabled=!cached;
+  button('back',()=>{if(!loading)chooseStorage(user,old);});
+}
+async function driveSetup(user,old,recover,{callback=false}={}){
+  const stamp=epoch;
+  if(!callback&&longEnabled){
+    sessionStorage.setItem(setupKey,JSON.stringify({uid:user.uid,recover,at:Date.now()}));
+    const url=await longDrive.beginSetup(user,rememberDevice());
+    if(current(user,stamp))location.assign(url);
+    return;
+  }
+  root.innerHTML=baseHTML('GOOGLE DRIVE','Collega il tuo archivio',
+    '<p>Quadra individua automaticamente le cartelle dati e backup che può utilizzare.</p><div class="welcome-actions"><button class="btn primary" data-auto-drive disabled>Collega e cerca cartelle</button><p data-discovery role="status" aria-live="polite"></p><button class="btn ghost" data-advanced>Configurazione avanzata</button><button class="btn ghost" data-back>Indietro</button></div>');
+  const discovery=root.querySelector('[data-discovery]'),connect=root.querySelector('[data-auto-drive]');
+  const discover=async()=>{
+    if(!current(user,stamp))return;
+    discovery.textContent='Ricerca delle cartelle in corso…';connect.setAttribute('aria-busy','true');connect.disabled=true;
+    try{
+      const pair=await automaticFolders(drive,old,recover,()=>current(user,stamp));
+      if(!current(user,stamp))return;
+      const s=validSettings({mode:'drive',account:drive.identity.permissionId,accountEmail:drive.identity.emailAddress,...pair,auto:true});
+      const graph=await drive.graph(s.data.id);
+      if(!current(user,stamp))return;
+      if(recover&&graph.heads.length!==1)throw Error('Nessun archivio univoco recuperabile. Usa la configurazione avanzata per autorizzare o verificare i file.');
+      if(!recover&&graph.heads.length)throw Error('La cartella contiene già dati. Nessun archivio è stato sovrascritto.');
+      const cached=await cachedArchiveExists(indexedDB,archiveNamespace(config.projectId,user.uid,s)).catch(()=>false);
+      discovery.textContent='Dati: '+s.data.name+' · Backup: '+s.backup.name;
+      await openArchive(user,s,{connect:true,connectMode:cached?'startup':recover?'recover':'initialize',strict:true});
+    }finally{if(connect.isConnected){connect.removeAttribute('aria-busy');connect.disabled=false;}}
+  };
+  button('advanced',()=>{if(!loading)advancedStorage(user,old);});
+  button('back',()=>{if(!loading)chooseStorage(user,old);});
+  button('auto-drive',busyUI(async()=>{
+    await drive.authorize({guard:()=>current(user,stamp)});await discover();
+  }));
+  if(callback){
+    connect.setAttribute('aria-busy','true');discovery.textContent='Verifica autorizzazione Google Drive…';
+    try{
+      const record=await longDrive.renewSetup(user);
+      if(!record||!await drive.restore(record,{account:record.account},()=>current(user,stamp)))throw Error('Autorizzazione non disponibile. Riprova il collegamento.');
+      localStorage.removeItem('quadra-drive-logout-v1');longConnected=true;await discover();
+    }catch(e){failure(e);}finally{connect.removeAttribute('aria-busy');}
+  }
+  if(connect.isConnected){
+    connect.setAttribute('aria-busy','true');
+    try{await drive.prepareToken();if(current(user,stamp)&&connect.isConnected)connect.disabled=false;}catch(e){failure(e);}finally{connect.removeAttribute('aria-busy');}
+  }
 }
 async function folderWizard(user,old=null){
   const stamp=epoch;drive.clear();
@@ -264,11 +339,11 @@ async function resume(user,s,{freshLogin=false}={}){
   root.innerHTML='<div class="boot">Quadra <p>Apertura del tuo archivio…</p></div>';
   const cached=await cachedArchiveExists(indexedDB,namespace).catch(()=>false);
   if(!current(user,stamp))return;
-  if(resumeAction({cached,freshLogin})==='open'||callbackResult==='linked'){
+  if(cached||callbackResult==='linked'||!freshLogin){
     if(callbackResult==='linked'){localStorage.removeItem('quadra-drive-logout-v1');renewAfter=0;}
     const connected=await restoreDriveSession(user,s,stamp);
     if(!current(user,stamp))return;
-    if(cached||connected){await openArchive(user,s,{connect:!cached,requireCache:cached});return;}
+    if(cached||connected){await openArchive(user,s,{connect:!cached,requireCache:cached,connectMode:cached?'startup':'recover',strict:!cached});return;}
   }
   // An explicit login gets the requested choice; without a cached copy the user must recover Drive first.
   root.innerHTML=baseHTML('ARCHIVIO CONFIGURATO','Riparti dai tuoi conti',
@@ -280,7 +355,7 @@ async function resume(user,s,{freshLogin=false}={}){
     // This action is a deliberate user gesture; reuse the saved account hint.
     const identity=await connectRemembered(user,s,stamp);
     if(!identity||!current(user,stamp))return;
-    await openArchive(user,{...s,accountEmail:identity.emailAddress||s.accountEmail},{connect:true});
+    await openArchive(user,{...s,accountEmail:identity.emailAddress||s.accountEmail},{connect:true,connectMode:cached?'startup':'recover',strict:!cached});
   }));
   button('offline',busyUI(()=>openArchive(user,s,{connect:false,requireCache:true}))).disabled=!cached;
   button('config',()=>{if(!loading)chooseStorage(user,s);});
@@ -312,39 +387,51 @@ const statuses={synced:'Sincronizzato',multiple:'Conflitto: più revisioni su Dr
 const driveConnected=()=>!!(activeSettings?.mode==='drive'&&drive.valid()&&drive.identity?.permissionId===activeSettings.account);
 function refreshIndicators(){
   for(const n of document.querySelectorAll('[data-account-status]'))if(n.textContent!==statusText)n.textContent=statusText;
-  for(const n of document.querySelectorAll('[data-account-drive]')){
+  for(const n of document.querySelectorAll('[data-account-drive],[data-account-sync]')){
+    if(n.getAttribute('aria-busy')!==String(syncBusy))n.setAttribute('aria-busy',String(syncBusy));
     if(n.textContent!=='Sincronizza')n.textContent='Sincronizza';
     const title=driveConnected()?statusText:'Sincronizza: rinnova il collegamento Drive se necessario. '+statusText;
     if(n.title!==title)n.title=title;
   }
 }
 function setStatus(text){statusText=text;refreshIndicators();}
-const statusObserver=new MutationObserver(refreshIndicators);
+const statusObserver=new MutationObserver(()=>{refreshIndicators();if(dirty&&!timer&&!autoQueued&&!document.querySelector('.modal-backdrop'))armSync();});
 function serial(fn){const next=queue.catch(()=>{}).then(fn);queue=next.catch(()=>{});return next;}
 function sync(mode='manual'){
   return serial(async()=>{
     if(!engine)return {status:'local'};
     if(mode==='auto'&&document.querySelector('.modal-backdrop'))return {status:'remote-pending'};
+    syncBusy=true;refreshIndicators();
+    try{
     if(!driveConnected()&&!(activeSettings?.mode==='drive'&&await restoreDriveSession(activeUser,activeSettings,epoch))){setStatus('Cartelle Drive memorizzate. Copia locale attiva; premi Sincronizza per ricollegarti.');return {status:'offline'};}
     setStatus('Sincronizzazione in corso…');
-    try{
       const result=await engine.sync(mode,confirmation);
       setStatus(result.merged?'Sincronizzato: movimenti indipendenti unificati.':statuses[result.status]||result.status);
-      if(result.pulled&&mode!=='startup'&&mode!=='resume')await window.QuadraOnlineReload?.();
-      if(result.status==='synced'&&activeSettings.auto&&mode!=='startup'&&mode!=='resume'){
+      if(result.pulled&&!['startup','resume','initialize','recover'].includes(mode))await window.QuadraOnlineReload?.();
+      if(result.status==='synced'&&activeSettings.auto&&!['startup','resume','initialize','recover'].includes(mode)){
         try{await engine.backup({automatic:true});}catch(e){setStatus('Dati sincronizzati; backup non riuscito: '+errText(e));}
       }
       if(result.status==='local-pending')schedule();
       return result;
-    }catch(e){setStatus('Dati locali conservati. '+errText(e));if(mode==='startup')throw e;return {status:'error'};}
+    }catch(e){setStatus('Dati locali conservati. '+errText(e));if(['startup','initialize','recover'].includes(mode))throw e;return {status:'error'};}finally{syncBusy=false;refreshIndicators();}
   });
 }
+// A committed mutation requests a sync; never periodically poll Drive.
+// A short debounce coalesces related writes (e.g. transaction plus receipt).
+function requestAuto(){
+  if(!opened||!engine||!activeSettings?.auto||!navigator.onLine||autoQueued||document.querySelector('.modal-backdrop'))return;
+  autoQueued=true;dirty=false;
+  void sync('auto').finally(()=>{autoQueued=false;if(dirty)armSync();});
+}
+function armSync(){
+  clearTimeout(timer);
+  if(!opened||autoQueued||!navigator.onLine||document.querySelector('.modal-backdrop'))return;
+  timer=setTimeout(()=>{timer=null;requestAuto();},350);
+}
 function schedule(){
-  if(folderEngine){clearTimeout(timer);timer=setTimeout(()=>{void flushFolder();},3000);setStatus('Dati salvati nel browser; copia in cartella in attesa.');return;}
+  if(folderEngine){clearTimeout(timer);timer=setTimeout(()=>{void flushFolder();},350);setStatus('Dati salvati nel browser; copia in cartella in attesa.');return;}
   if(!engine||!activeSettings.auto)return;
-  dirty=true;clearTimeout(timer);
-  setStatus('Modifiche salvate sul dispositivo; sincronizzazione in attesa.');
-  timer=setTimeout(()=>{dirty=false;void sync('auto');},10000);
+  dirty=true;setStatus('Modifiche salvate sul dispositivo; sincronizzazione in attesa.');armSync();
 }
 function flushFolder(manual=false){
   return serial(async()=>{
@@ -368,7 +455,8 @@ function installControls(user,s){
     let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy'].find(k=>el.hasAttribute('data-account-'+k));
     if(el.hasAttribute('data-account-drive'))cmd=driveConnected()?'sync':'connect';
     if(!cmd)return;
-    handling=true;el.disabled=true;
+    if(syncBusy&&(cmd==='sync'||cmd==='connect'))return;
+    handling=true;el.disabled=true;el.setAttribute('aria-busy','true');
     try{
       if(cmd==='permitdata'||cmd==='permitbackup'){
         const kind=cmd==='permitdata'?'data':'backup';
@@ -396,28 +484,27 @@ function installControls(user,s){
       }else if(cmd==='backup'){await window.QuadraDriveBackup();notify('Backup Drive completato.');}
       else if(cmd==='config'||cmd==='logout'){
         if(!(await ask(cmd==='logout'?'Uscire da Quadra?':'Configurare un altro archivio?','Esporta un backup e controlla la sincronizzazione prima di cambiare archivio. I dati locali precedenti restano sul dispositivo.',[['Annulla',false],['Continua',true]])))return;
-        clearTimeout(timer);clearInterval(interval);await queue;drive.clear();
+        clearTimeout(timer);timer=null;clearInterval(interval);await queue;drive.clear();
         if(cmd==='logout'){clearDriveSessions(sessionStorage);await logout();}
         else sessionStorage.setItem(preferenceKey(config.projectId,user.uid)+':configure','1');
         location.reload();
       }
-    }catch(e){notify(errText(e),true);setStatus(errText(e));}finally{handling=false;if(el.isConnected)el.disabled=false;}
+    }catch(e){notify(errText(e),true);setStatus(errText(e));}finally{handling=false;if(el.isConnected){el.disabled=false;el.removeAttribute('aria-busy');}refreshIndicators();}
   });
-  window.addEventListener('online',()=>{if(s.auto)void sync('auto');});
+  window.addEventListener('online',()=>{if(s.auto){if(folderEngine)void flushFolder();else requestAuto();}});
   window.addEventListener('offline',()=>setStatus('Offline: le modifiche restano sul dispositivo.'));
   if(s.mode==='drive'){
     const refreshConnection=()=>{
       if(document.visibilityState!=='visible')return;
-      if(s.auto&&!dirty&&!document.querySelector('.modal-backdrop'))void sync('auto');
+      if(s.auto)requestAuto();
       else if(!driveConnected())refreshIndicators();
     };
-    interval=setInterval(refreshConnection,20000);
     window.addEventListener('focus',refreshConnection);
     document.addEventListener('visibilitychange',refreshConnection);
     if(!drive.tokenReady&&navigator.onLine)void drive.prepareToken().catch(()=>{});
   }
 }
-async function openArchive(user,raw,{connect,requireCache=false,pair=null,archive=null}){
+async function openArchive(user,raw,{connect,requireCache=false,pair=null,archive=null,connectMode='startup',strict=false}){
   if(opened)return;
   const s=validSettings(raw),stamp=epoch;
   if(!current(user,stamp))return;
@@ -440,7 +527,8 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
       rememberDriveSession(user,s);
       engine=new ArchiveSync({drive,store,codec:window.QuadraData,settings:s,guard:()=>current(user,stamp),canApply:()=>!document.querySelector('.modal-backdrop')});
       if(connect){
-        const result=await sync('startup');
+        const result=await sync(connectMode);
+        if(strict&&result.status!=='synced')throw Error('Archivio non aperto: '+(statuses[result.status]||statusText));
         if(result.status!=='synced'&&!(await ask('Sincronizzazione non completata',statuses[result.status]||statusText,[['Riprova configurazione',false],['Apri solo copia locale',true]])))throw Error('Apertura annullata. Nessun archivio Drive sovrascritto.');
       }else{
         setStatus(driveConnected()?'Archivio aperto. Connessione Drive ripristinata.':'Cartelle Drive memorizzate. Copia locale attiva; premi Sincronizza per ricollegarti.');
@@ -453,7 +541,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
       if(pair){await store.write('folder-handles',handles);if(archive){const restored=await window.QuadraData.restore(archive,archive.name);const record=await store.current();await store.checkpoint();await store.replace(restored,record.revision);}}
       folderEngine=new FolderArchive({pair:handles,store,codec:window.QuadraData,guard:()=>current(user,stamp)});
       setStatus('Archivio locale con cartelle selezionate.');
-    }else{engine=null;setStatus('Archivio locale');}
+    }else{engine=null;if(archive){const restored=await window.QuadraData.restore(archive,archive.name);const record=await store.current();await store.checkpoint();await store.replace(restored,record.revision);}setStatus('Dati salvati nel browser');}
     if(!current(user,stamp))throw Error('Sessione cambiata');
     savePreference(localStorage,config.projectId,user.uid,s);
     const familyAdded=await familyWizard(user,stamp);
@@ -463,7 +551,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
     if(familyAdded)location.hash='overview';
     await scriptLoad('/app.js');
     if(folderEngine)void flushFolder();
-    else if(engine&&driveConnected()&&s.auto){if(familyAdded)schedule();else void sync('auto');}
+    else if(engine&&s.auto){if(familyAdded)schedule();else requestAuto();}
   }catch(e){fatal(e);}
 }
 function fatal(e){
@@ -479,6 +567,9 @@ async function accountReady(user){
   const s=readPreference(localStorage,config.projectId,user.uid);
   const key=preferenceKey(config.projectId,user.uid)+':configure',reconfigure=sessionStorage.getItem(key)==='1';sessionStorage.removeItem(key);
   const explicit=freshLogin;freshLogin=false;
+  let setup=null;try{setup=JSON.parse(sessionStorage.getItem(setupKey)||'null');}catch(_){}
+  sessionStorage.removeItem(setupKey);
+  if(callbackResult==='linked'&&setup?.uid===user.uid&&typeof setup.recover==='boolean'&&Date.now()-setup.at<15*60*1000){await driveSetup(user,s,setup.recover,{callback:true});return;}
   if(reconfigure||!s)chooseStorage(user,s);else await resume(user,s,{freshLogin:explicit});
 }
 if('serviceWorker'in navigator)navigator.serviceWorker.register(path+'/sw.js',{scope:path+'/'}).then(reg=>{

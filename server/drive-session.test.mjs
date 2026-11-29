@@ -59,3 +59,23 @@ test('expired/revoked or wrong account never returns access token',async()=>{
 test('logout clears cookies without touching Drive data',async()=>{
   const r=await handler()(post({action:'forget'},cookieFor(saved)));assert.equal(r.status,200);assert.equal(r.headers.getSetCookie().length,2);assert.ok(r.headers.getSetCookie().every(c=>c.includes('Max-Age=0')));
 });
+
+test('initial OAuth setup binds the discovered Drive identity to authenticated UID',async()=>{
+  const h=handler();
+  const start=await h(post({action:'start-setup',persist:true,hint:'test@example.com'}));
+  assert.equal(start.status,200);
+  const u=new URL((await start.json()).url);
+  const flow=firstCookie(start,flowName);
+  const callback=await h(get('?code=ok&state='+u.searchParams.get('state'),flow));
+  assert.equal(callback.status,303);assert.match(callback.headers.get('location'),/drive=linked/);
+  const cookie=firstCookie(callback,sessionName);
+  const renewed=await h(post({action:'renew-setup'},cookie));
+  assert.equal(renewed.status,200);assert.equal((await renewed.json()).account,'drive1');
+  assert.equal((await h(post({action:'renew',account:'drive1'},cookie))).status,200);
+  assert.equal((await handler({authenticate:async()=>'bob'})(post({action:'renew-setup'},cookie))).status,409);
+});
+test('setup renewal is unavailable for ordinary or expired setup cookies',async()=>{
+  for(const entry of [saved,{...saved,setupUntil:now-1}]){
+    const r=await handler()(post({action:'renew-setup'},cookieFor(entry)));assert.equal(r.status,409);assert.equal((await r.json()).token,undefined);
+  }
+});
