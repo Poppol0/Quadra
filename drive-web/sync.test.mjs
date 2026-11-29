@@ -56,3 +56,6 @@ test('backup content mismatch is never marked verified',async()=>{
   assert.equal(f.meta['drive-backup'],undefined);
   assert.ok(f.meta['drive-backup-pending:backup']);
 });
+
+test('resume never initializes an empty Drive automatically',async()=>{const f=fixture();assert.equal((await f.sync.sync('resume')).status,'new');assert.equal(f.stats().uploads,0);});
+test('resume never overwrites another archive without a common base',async()=>{const f=fixture({remote:'b'});assert.equal((await f.sync.sync('resume')).status,'choice');assert.equal(f.stats().uploads,0);});

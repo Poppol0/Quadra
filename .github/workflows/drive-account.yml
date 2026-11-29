@@ -4,6 +4,8 @@ on:
     branches: [feat/drive-account, feat/web-pwa]
     paths:
       - 'drive-web/**'
+      - 'server/**'
+      - 'api/**'
       - 'scripts/**'
       - 'online/**'
       - 'desktop/assets/**'
@@ -31,6 +33,7 @@ jobs:
       - run: npm ci --ignore-scripts --prefix online
       - run: npm install --prefix drive-web --no-audit --no-fund
       - run: npm test --prefix drive-web
+      - run: node --test server/*.test.mjs
       - run: node --test scripts/drive_account_assets.test.mjs
       - run: node scripts/build_drive_account.mjs --beta
       - run: |

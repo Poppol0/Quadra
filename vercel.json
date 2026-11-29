@@ -103,6 +103,7 @@
   "git": {
     "deploymentEnabled": {
       "*": false,
+      "feat/drive-account": false,
       "feat/web-pwa": true
     }
   },
@@ -122,5 +123,6 @@
       "source": "/__/firebase/init.json",
       "destination": "https://quadra-516113.firebaseapp.com/__/firebase/init.json"
     }
-  ]
+  ],
+  "ignoreCommand": "if [ \"$VERCEL_ENV\" = \"preview\" ]; then exit 0; else exit 1; fi"
 }

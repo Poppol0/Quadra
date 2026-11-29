@@ -43,11 +43,11 @@ export class ArchiveSync {
     let action=chooseAction({graph,base,localHash,remoteHash,mode});
     if(action==='missing'||action==='remote-pending')return {status:action};
     if(action==='new'){
-      if(mode==='auto'||!(await confirm('new',{})))return {status:'new'};
+      if(mode==='auto'||mode==='resume'||!(await confirm('new',{})))return {status:'new'};
       action='push';
     }
     if(action==='choice'){
-      if(mode==='auto')return {status:'choice'};
+      if(mode==='auto'||mode==='resume')return {status:'choice'};
       const choice=await confirm('choice',{hasBase:!!base});
       if(choice!=='pull'&&choice!=='push')return {status:'choice'};
       action=choice;
