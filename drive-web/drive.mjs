@@ -29,7 +29,7 @@ export class Drive {
     this.ready=true;
   }
   valid(){return !!this.token&&Date.now()<this.expires;}
-  clear(){this.generation++;this.token=null;this.expires=0;this.identity=null;}
+  clear(){this.generation++;this.token=null;this.expires=0;this.identity=null;this.onClear?.();}
   async authorize({settings=null,guard=()=>true}={}){
     if(!this.tokenReady)throw new Error('Carica i servizi Google prima di collegare Drive.');
     const generation=this.generation;
@@ -46,13 +46,25 @@ export class Drive {
       if(!google.accounts.oauth2.hasGrantedAllScopes(result,scope))throw new Error('Autorizzazione Drive non concessa');
       this.token=result.access_token;this.expires=Date.now()+Number(result.expires_in||0)*1000-60000;
     }
+    return this.identify(settings,guard,generation);
+  }
+  async identify(settings,guard=()=>true,generation=this.generation){
     try{
-      const user=(await this.json('about?fields=user(permissionId,emailAddress,displayName)')).user;
-      check();
+      if(generation!==this.generation||!guard())throw Error('Sessione terminata');
+      const user=(await this.json('about?fields=user(permissionId,emailAddress,displayName)',{signal:AbortSignal.timeout(8000)})).user;
+      if(generation!==this.generation||!guard())throw Error('Sessione terminata');
       if(!user?.permissionId)throw new Error('Impossibile identificare l’account Drive');
       if(settings?.account&&user.permissionId!==settings.account)throw Error('Account Drive diverso da quello associato. Ricollega l’account corretto.');
       this.identity=user;return user;
     }catch(error){if(generation===this.generation)this.clear();throw error;}
+  }
+  async restore(record,settings,guard=()=>true){
+    if(!guard()||!record||record.account!==settings?.account||!record.token||record.expires<=Date.now())return false;
+    // Only a successful Drive about() check may mark a restored token connected.
+    const generation=++this.generation;
+    this.token=record.token;this.expires=record.expires;this.identity=null;
+    try{await this.identify(settings,guard,generation);return true;}
+    catch(_){return false;}
   }
   async request(path,opts={}){
     if(!this.valid())throw new Error('Collega nuovamente Google Drive');

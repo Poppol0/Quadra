@@ -2,6 +2,7 @@ import {initializeApp} from 'firebase/app';
 import {getAuth,setPersistence,browserLocalPersistence,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,sendEmailVerification,sendPasswordResetEmail,reload,signOut} from 'firebase/auth';
 import {Drive} from './drive.mjs';
 import {cachedArchiveExists,driveButton} from './resume.mjs';
+import {readDriveSession,saveDriveSession,removeDriveSession,clearDriveSessions,resumeAction} from './tab-session.mjs';
 import {googleMode,googleAuthConfig,authError,PRODUCTION_HOST} from './auth-flow.mjs';
 import {ArchiveSync} from './sync.mjs';
 import {needsFamily,makeMembers} from './family.mjs';
@@ -14,7 +15,7 @@ const auth=getAuth(initializeApp(googleAuthConfig(config,mode))),root=document.g
 let uid=null,epoch=0,opened=false,loading=false,configuring=false,activeSettings=null,engine=null,store=null,folderEngine=null;
 let queue=Promise.resolve(),timer=null,interval=null,dirty=false,statusText='Non sincronizzato',activeUser=null;
 const errText=authError;
-let redirectError=null;
+let redirectError=null,freshLogin=false;
 const current=(user,stamp)=>auth.currentUser?.uid===user.uid&&epoch===stamp;
 const check=()=>{if(!opened||!activeUser||auth.currentUser?.uid!==activeUser.uid)throw Error('Sessione terminata');};
 const notify=(message,error=false)=>typeof window.toast==='function'?window.toast(message,error):console.info(message);
@@ -33,7 +34,8 @@ function busyUI(fn){
   };
 }
 function login(){
-  opened=false;uid=null;activeUser=null;drive.clear();
+  freshLogin=true;
+  opened=false;uid=null;activeUser=null;drive.clear();clearDriveSessions(sessionStorage);
   root.innerHTML=baseHTML('PASSAGGIO 1 DI 3','Accedi al tuo spazio',
     '<p>I tuoi conti restano sul dispositivo o nel tuo Google Drive.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button><button type="button" class="btn ghost" data-google-alternate hidden></button><p class="welcome-note" data-google-help></p></form><p class="welcome-note">Quadra è in collaudo. Utilizza solo dati fittizi.</p>');
   const form=root.querySelector('form'),email=()=>form.elements.email.value.trim(),password=()=>form.elements.password.value;
@@ -204,7 +206,23 @@ async function familyWizard(user,stamp){
     button('family-exit',async()=>{if(saving)return;try{await signOut(auth);location.reload();resolve(false);}catch(e){reject(e);}});
   });
 }
-async function resume(user,s){
+function bindDriveSession(user,s){
+  const namespace=archiveNamespace(config.projectId,user.uid,s);
+  drive.onClear=()=>removeDriveSession(sessionStorage,namespace);
+  return namespace;
+}
+function rememberDriveSession(user,s){
+  const namespace=bindDriveSession(user,s);
+  if(drive.valid()&&drive.identity?.permissionId===s.account)saveDriveSession(sessionStorage,namespace,s.account,{account:s.account,token:drive.token,expires:drive.expires});
+}
+async function restoreDriveSession(user,s,stamp){
+  const namespace=bindDriveSession(user,s);
+  if(!navigator.onLine||!current(user,stamp))return false;
+  const record=readDriveSession(sessionStorage,namespace,s.account);
+  if(!record)return false;
+  return drive.restore(record,s,()=>current(user,stamp));
+}
+async function resume(user,s,{freshLogin=false}={}){
   configuring=false;
   if(s.mode!=='drive'){await openArchive(user,s,{connect:false});return;}
   const stamp=epoch;
@@ -212,18 +230,25 @@ async function resume(user,s){
   root.innerHTML='<div class="boot">Quadra <p>Apertura del tuo archivio…</p></div>';
   const cached=await cachedArchiveExists(indexedDB,namespace).catch(()=>false);
   if(!current(user,stamp))return;
-  if(cached){await openArchive(user,s,{connect:false,requireCache:true});return;}
-  // No saved copy: a new device must recover the original Drive archive first.
+  if(resumeAction({cached,freshLogin})==='open'){
+    await restoreDriveSession(user,s,stamp);
+    if(current(user,stamp))await openArchive(user,s,{connect:false,requireCache:true});
+    return;
+  }
+  // An explicit login gets the requested choice; without a cached copy the user must recover Drive first.
   root.innerHTML=baseHTML('ARCHIVIO CONFIGURATO','Riparti dai tuoi conti',
-    '<p data-resume-data></p><div class="welcome-actions"><button class="btn primary" data-connect disabled>Collega Drive e sincronizza</button><button class="btn" data-offline>Continua con copia locale</button><button class="btn ghost" data-config>Configura altre cartelle</button><button class="btn ghost" data-logout>Esci</button></div><p class="welcome-note">Per accedere a Drive, Google richiede un’autorizzazione. Se non esiste ancora una copia locale, collegati prima a Drive.</p>');
+    '<p class="welcome-note" data-resume-email></p><p data-resume-data></p><div class="welcome-actions"><button class="btn primary" data-connect disabled>Accedi e sincronizza</button><button class="btn" data-logout>Esci</button><div class="resume-secondary"><button class="btn ghost" data-offline>Continua con copia locale</button><button class="btn ghost" data-config>Configura altre cartelle</button></div></div><p class="welcome-note" data-resume-note></p>');
+  root.querySelector('[data-resume-email]').textContent=user.email||'Account Quadra';
   root.querySelector('[data-resume-data]').textContent='Dati: '+s.data.name+' · Backup: '+s.backup.name;
+  root.querySelector('[data-resume-note]').textContent=cached?'Le cartelle sono già memorizzate. Google può richiedere il rinnovo dell’autorizzazione.':'Su questo dispositivo non c’è ancora una copia locale: accedi e sincronizza per recuperare i dati.';
   const connect=button('connect',busyUI(async()=>{
+    // This action is a deliberate user gesture; reuse the saved account hint.
     const identity=await drive.authorize({settings:s,guard:()=>current(user,stamp)});
     await openArchive(user,{...s,accountEmail:identity.emailAddress||s.accountEmail},{connect:true});
   }));
-  button('offline',busyUI(()=>openArchive(user,s,{connect:false,requireCache:true})));
+  button('offline',busyUI(()=>openArchive(user,s,{connect:false,requireCache:true}))).disabled=!cached;
   button('config',()=>{if(!loading)chooseStorage(user,s);});
-  button('logout',busyUI(()=>signOut(auth)));
+  button('logout',busyUI(async()=>{drive.clear();clearDriveSessions(sessionStorage);await signOut(auth);}));
   if(navigator.onLine)drive.prepareToken().then(()=>{if(current(user,stamp)&&connect.isConnected)connect.disabled=false;}).catch(failure);
 }
 function scriptLoad(url){
@@ -318,6 +343,7 @@ function installControls(user,s){
         if(document.querySelector('.modal-backdrop'))throw Error('Chiudi prima le finestre di modifica.');
         const identity=await drive.authorize({settings:activeSettings,guard:()=>opened&&auth.currentUser?.uid===user.uid});
         activeSettings=savePreference(localStorage,config.projectId,user.uid,{...activeSettings,accountEmail:identity.emailAddress||activeSettings.accountEmail});
+        rememberDriveSession(user,activeSettings);
         setStatus('Google Drive collegato.');
         await sync();
       }else if(cmd==='sync'){
@@ -328,7 +354,7 @@ function installControls(user,s){
       else if(cmd==='config'||cmd==='logout'){
         if(!(await ask(cmd==='logout'?'Uscire da Quadra?':'Configurare un altro archivio?','Esporta un backup e controlla la sincronizzazione prima di cambiare archivio. I dati locali precedenti restano sul dispositivo.',[['Annulla',false],['Continua',true]])))return;
         clearTimeout(timer);clearInterval(interval);await queue;drive.clear();
-        if(cmd==='logout')await signOut(auth);
+        if(cmd==='logout'){clearDriveSessions(sessionStorage);await signOut(auth);}
         else sessionStorage.setItem(preferenceKey(config.projectId,user.uid)+':configure','1');
         location.reload();
       }
@@ -367,11 +393,12 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
     const browser=window.QuadraBrowser;
     store={current:()=>browser.current(),read:k=>browser.access('readonly',(st,done)=>{st.get(k).onsuccess=e=>done(e.target.result);}),write:(k,v)=>browser.access('readwrite',st=>st.put(v,k)),checkpoint:()=>browser.checkpoint(),replace:(r,rev)=>browser.save(r.state,{documents:r.documents},rev,{fromDisk:true})};
     if(s.mode==='drive'){
+      rememberDriveSession(user,s);
       engine=new ArchiveSync({drive,store,codec:window.QuadraData,settings:s,guard:()=>current(user,stamp)});
       if(connect){
         const result=await sync('startup');
         if(result.status!=='synced'&&!(await ask('Sincronizzazione non completata',statuses[result.status]||statusText,[['Riprova configurazione',false],['Apri solo copia locale',true]])))throw Error('Apertura annullata. Nessun archivio Drive sovrascritto.');
-      }else setStatus('Cartelle Drive memorizzate. Copia locale attiva; premi Collega Drive per sincronizzare.');
+      }else setStatus(driveConnected()?'Archivio aperto. Connessione Drive ripristinata.':'Cartelle Drive memorizzate. Copia locale attiva; premi Collega Drive per sincronizzare.');
     }else if(s.mode==='folder'){
       engine=null;
       const handles=pair||await store.read('folder-handles');
@@ -386,10 +413,10 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
     if(!current(user,stamp))return;
     installControls(user,s);
     opened=true;
-    if(folderEngine)void flushFolder();
-    else if(engine&&drive.valid()&&s.auto){if(familyAdded)schedule();else void sync('auto');}
     if(familyAdded)location.hash='overview';
     await scriptLoad('/app.js');
+    if(folderEngine)void flushFolder();
+    else if(engine&&driveConnected()&&s.auto){if(familyAdded)schedule();else void sync('auto');}
   }catch(e){fatal(e);}
 }
 function fatal(e){
@@ -402,7 +429,8 @@ async function accountReady(user){
   if(!user.emailVerified){verify(user);return;}
   const s=readPreference(localStorage,config.projectId,user.uid);
   const key=preferenceKey(config.projectId,user.uid)+':configure',reconfigure=sessionStorage.getItem(key)==='1';sessionStorage.removeItem(key);
-  if(reconfigure||!s)chooseStorage(user,s);else await resume(user,s);
+  const explicit=freshLogin;freshLogin=false;
+  if(reconfigure||!s)chooseStorage(user,s);else await resume(user,s,{freshLogin:explicit});
 }
 if('serviceWorker'in navigator)navigator.serviceWorker.register(path+'/sw.js',{scope:path+'/'}).then(reg=>{
   const notice=()=>{if(!reg.waiting)return;let el=document.getElementById('quadra-update-notice');if(!el){el=document.createElement('aside');el.id='quadra-update-notice';el.className='quadra-update-notice';document.body.append(el);}el.textContent='Aggiornamento disponibile. Salva il lavoro, chiudi tutte le finestre di Quadra e riapri l’app.';};
@@ -410,12 +438,12 @@ if('serviceWorker'in navigator)navigator.serviceWorker.register(path+'/sw.js',{s
   window.addEventListener('focus',()=>void reg.update().catch(()=>{}));
 }).catch(()=>{});
 setPersistence(auth,browserLocalPersistence).then(async()=>{
-  if(mode==='redirect'){try{await getRedirectResult(auth);}catch(e){redirectError=e;}}
+  if(mode==='redirect'){try{if(await getRedirectResult(auth))freshLogin=true;}catch(e){redirectError=e;}}
 
   onAuthStateChanged(auth,async user=>{
-    if(opened||window.QuadraAccountNamespace){if(!user||user.uid!==uid){epoch++;clearTimeout(timer);clearInterval(interval);drive.clear();root.replaceChildren();location.reload();}return;}
+    if(opened||window.QuadraAccountNamespace){if(!user||user.uid!==uid){epoch++;clearTimeout(timer);clearInterval(interval);drive.clear();clearDriveSessions(sessionStorage);root.replaceChildren();location.reload();}return;}
     if(!user){epoch++;login();return;}
-    if(uid&&uid!==user.uid){epoch++;drive.clear();}
+    if(uid&&uid!==user.uid){epoch++;drive.clear();clearDriveSessions(sessionStorage);}
     try{await accountReady(user);}catch(e){fatal(e);}
   });
 }).catch(fatal);

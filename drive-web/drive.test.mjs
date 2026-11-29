@@ -64,3 +64,22 @@ test('logout during identification prevents reuse of an access token',async()=>{
   await assert.rejects(()=>d.authorize({settings:{account:'expected'}}),/terminata/);
   assert.equal(d.token,null);
 });
+
+test('restored tab token must be verified against the same Drive identity',async()=>{
+  const d=new Drive({}),record={account:'expected',token:'short-lived',expires:Date.now()+60000};
+  d.json=async()=>({user:{permissionId:'expected'}});
+  assert.equal(await d.restore(record,{account:'expected'}),true);
+  assert.equal(d.identity.permissionId,'expected');
+  assert.equal(d.tokenReady,false);
+});
+test('restored tab token rejected if Drive identity differs',async()=>{
+  const d=new Drive({});let cleared=0;d.onClear=()=>cleared++;
+  d.json=async()=>({user:{permissionId:'wrong'}});
+  assert.equal(await d.restore({account:'expected',token:'short-lived',expires:Date.now()+60000},{account:'expected'}),false);
+  assert.equal(d.token,null);assert.equal(cleared,1);
+});
+test('restoring a token cannot revive a logged out session',async()=>{
+  const d=new Drive({});d.json=async()=>{d.clear();return {user:{permissionId:'expected'}};};
+  assert.equal(await d.restore({account:'expected',token:'short-lived',expires:Date.now()+60000},{account:'expected'}),false);
+  assert.equal(d.token,null);
+});
