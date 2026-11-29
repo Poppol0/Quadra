@@ -195,7 +195,7 @@ function openAccountEditor(id=null){
    if(!ownerOptions(a?.owner||'',false).includes(owner))throw new Error('Intestatario non valido');
    if(Boolean(date)!==Boolean(raw))throw new Error('Indica insieme data e saldo, oppure lasciali entrambi vuoti');
    if(date&&!validDate(date))throw new Error('Data saldo non valida');
-   const newRec={id:a?.id||'account-'+uniqueId(),label,owner,account_kind:kind,type:kind==='cash'?'cash':'bank',opening_on:date,opening_cents:raw?signedCents(raw):null,note:String(fd.get('note')||'').trim(),active:a?.active!==false};
+   const newRec={id:a?.id||'account-'+uniqueId(),label,owner,account_kind:kind,type:kind==='cash'?'cash':'bank',opening_on:date,opening_cents:raw?requiredMoneyCents(raw,true):null,note:String(fd.get('note')||'').trim(),active:a?.active!==false};
    if(kind==='joint')newRec.owner='Famiglia';
    if(a&&a.type!==newRec.type&&state.statements.some(s=>s.account_id===a.id))throw new Error('Questo conto ha estratti bancari: elimina o sposta gli estratti prima di trasformarlo in contanti');
    const snapshot=a?{...a}:null;
@@ -257,7 +257,7 @@ function openStatementEditor(id=null){
   const fd=new FormData(form);try{
    const ps=String(fd.get('period_start')),pe=String(fd.get('period_end'));
    if(!validDate(ps)||!validDate(pe)||ps>pe)throw new Error('Verifica le date del periodo');
-   const item={id:savedId,account_id:String(fd.get('account_id')),period_start:ps,period_end:pe,opening_cents:signedCents(fd.get('opening_eur')),closing_cents:signedCents(fd.get('closing_eur')),note:String(fd.get('note')||'')};
+   const item={id:savedId,account_id:String(fd.get('account_id')),period_start:ps,period_end:pe,opening_cents:requiredMoneyCents(fd.get('opening_eur'),true),closing_cents:requiredMoneyCents(fd.get('closing_eur'),true),note:String(fd.get('note')||'')};
    if(state.accounts.find(x=>x.id===item.account_id)?.type!=='bank')throw new Error('Seleziona un conto bancario');
    const overlap=state.statements.find(x=>x.id!==savedId&&x.account_id===item.account_id&&x.period_start<=pe&&x.period_end>=ps);
    if(overlap)throw new Error('Un estratto dello stesso conto copre già parte di queste date. Evita periodi sovrapposti.');

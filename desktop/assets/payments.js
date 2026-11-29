@@ -117,7 +117,7 @@ function openInstallmentModal(id=null){
   document.body.append(modal);
   $('#payment-plan-form',modal).addEventListener('submit',async e=>{
     e.preventDefault();const fd=new FormData(e.currentTarget);
-    const a=String(fd.get('amount_eur')).replace(/\s/g,'').replace(',','.');const cents=Math.round(Number(a)*100);
+    const cents=moneyFormCents(fd.get('amount_eur'));
     const count=Number(fd.get('installment_count')),paid=Number(fd.get('paid_before')),due=String(fd.get('first_due_on'));
     if(!Number.isSafeInteger(cents)||cents<1||cents>1000000000){toast('Importo della rata non valido',true);return;}
     if(!Number.isInteger(count)||count<2||count>240||!Number.isInteger(paid)||paid<0||paid>count||!/^\d{4}-\d{2}-\d{2}$/.test(due)){toast('Controlla rate, rate già pagate e prima scadenza',true);return;}
@@ -144,7 +144,7 @@ function openSubscriptionModal(){
   document.body.append(modal);
   $('#new-sub-form',modal).addEventListener('submit',async e=>{
     e.preventDefault();const fd=new FormData(e.currentTarget);const start=String(fd.get('start_on'));
-    const cents=Math.round(Number(String(fd.get('amount_eur')).replace(',','.'))*100);
+    const cents=moneyFormCents(fd.get('amount_eur'));
     if(!Number.isSafeInteger(cents)||cents<1||!/^\d{4}-\d{2}-\d{2}$/.test(start)){toast('Controlla l’importo e la data della prima scadenza',true);return;}
     const sub={title:String(fd.get('title')).trim(),owner:String(fd.get('owner')),category:String(fd.get('category')),amount_cents:cents,frequency:String(fd.get('frequency')),start_on:start,due_day:Number(start.slice(8)),end_on:null,confidence:'verificato',active:1,note:String(fd.get('note')||''),is_subscription:1,schedule_type:'subscription',track_payments:1,track_from:start};
     const duplicate=state.recurring.find(r=>r.owner===sub.owner&&r.title.trim().toLowerCase()===sub.title.toLowerCase());
@@ -187,7 +187,7 @@ function openPaymentConfirmation(raw){
         if(!t||t.kind!=='expense'||t.payment_ref_id)throw new Error('Movimento esistente non più disponibile');
         await saveRecord('transactions',link,t.id);
       }else{
-        const str=String(fd.get('amount_eur')).trim().replace(',','.'),amount=Math.round(Number(str)*100),date=String(fd.get('occurred_on'));
+        const amount=moneyFormCents(fd.get('amount_eur')),date=String(fd.get('occurred_on'));
         if(!Number.isSafeInteger(amount)||amount<1||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error('Data o importo effettivo non valido');
         const tx={id:uniqueId(),occurred_on:date,amount_cents:amount,kind:'expense',owner:s.owner,category:s.category,merchant:s.title,description:s.number?`Pagamento rata ${s.number}/${s.total}`:'Abbonamento confermato',details:`Scadenza prevista ${formatDate(s.date)}. ${s.note||''}`.trim(),confidence:'verificato',account_id:String(fd.get('account_id')||''),payment_method:'other',source_key:`nido-plan-${s.kind}-${s.id}-${s.slot}`,...link};
         await saveRecord('transactions',tx);

@@ -137,6 +137,10 @@ async function init() {
   document.addEventListener('click',onClick);
   document.addEventListener('change',onChange);
   document.addEventListener('input',onInput);
+  document.addEventListener('beforeinput',moneyBeforeInput);
+  document.addEventListener('paste',moneyOnPaste);
+  document.addEventListener('focusin',moneyOnFocus);
+  document.addEventListener('focusout',moneyOnBlur);
   window.addEventListener('hashchange',()=>{ui.page=location.hash.slice(1)||'overview';if(ui.page==='payments')ui.page='recurring';ui.pageIndex=0;render();});
   render();
   prepareNotifications();
@@ -488,6 +492,7 @@ function onChange(e){
  if(field==='attachments-only'){ui.attachmentsOnly=e.target.checked;ui.pageIndex=0;render();}
 }
 function onInput(e){
+ if(moneyOnInput(e))return;
  if(e.target.id==='category-search'){ui.categorySearch=e.target.value;refreshCategorySearch();return;}
  if(handleAccountingInput(e))return;
  if(e.target.dataset.field==='search'){
@@ -497,7 +502,136 @@ function onInput(e){
  }
 }
 function wrapField(label,inner,hint=''){return `<div class="field"><label>${label}</label>${inner}${hint?`<div class="form-hint" style="margin-top:6px">${hint}</div>`:''}</div>`;}
-function formInput(name,value='',type='text',extra=''){return `<input name="${name}" type="${type}" value="${esc(value)}" ${extra}>`;}
+// BEGIN QUADRA MONEY EDITOR
+// Monetary form fields only. The bank-import parser remains independent.
+const MONEY_FIELDS=new Set(['amount_eur','target_eur','current_eur','opening_eur','closing_eur']);
+const MONEY_SIGNED=new Set(['opening_eur','closing_eur']);
+const groupMoneyDigits=s=>s.replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+function moneyEditText(raw,signed=false){
+  const s=String(raw??'');
+  if(s===''||(signed&&s==='-'))return s;
+  if(!/^-?[\d.]*(?:,\d{0,2})?$/.test(s)||(!signed&&s.startsWith('-')))return null;
+  const negative=s.startsWith('-'),parts=s.replace(/^-/,'').split(',');
+  let whole=parts[0].replace(/\./g,'');
+  if(!whole&&parts.length===1)return null;
+  if(!whole)whole='0';
+  return (negative?'-':'')+groupMoneyDigits(whole)+(parts.length===2?','+parts[1]:'');
+}
+function moneyFormCents(raw,signed=false){
+  const s=String(raw??'').trim();
+  if(!/^-?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{0,2})?$/.test(s)||(!signed&&s.startsWith('-')))return NaN;
+  const negative=s.startsWith('-'),[whole,fraction='']=s.replace(/^-/,'').split(',');
+  const cents=Number(whole.replace(/\./g,'')+fraction.padEnd(2,'0'));
+  return Number.isSafeInteger(cents)?(negative&&cents!==0?-cents:cents):NaN;
+}
+function requiredMoneyCents(raw,signed=false){
+  const n=moneyFormCents(raw,signed);
+  if(!Number.isSafeInteger(n))throw new Error('Importo non valido: usa al massimo due cifre decimali.');
+  if(signed&&Math.abs(n)>100000000000)throw new Error('Importo troppo grande');
+  return n;
+}
+function moneyFromCents(cents){
+  if(!Number.isSafeInteger(cents))return '';
+  const digits=String(Math.abs(cents)).padStart(3,'0');
+  return (cents<0?'-':'')+groupMoneyDigits(digits.slice(0,-2))+','+digits.slice(-2);
+}
+function moneyInitial(value){
+  // Existing form callers pass ungrouped decimal-dot strings, not display text.
+  if(value===''||value==null)return '';
+  const raw=String(value).replace('.',',');
+  const n=moneyFormCents(raw,true);
+  return Number.isSafeInteger(n)?moneyFromCents(n):raw;
+}
+function moneyPasteText(raw,signed=false){
+  let s=String(raw??'').trim().replace(/^\s*€\s*|\s*€\s*$/g,'').trim().replace(/^[−–]/,'-');
+  // Accept a plain decimal-dot amount as well as conventional Italian grouping.
+  // Ambiguous or malformed mixed separators are not silently reinterpreted.
+  if(/^-?\d+\.\d{1,2}$/.test(s))s=s.replace('.',',');
+  const n=moneyFormCents(s,signed);
+  if(!Number.isSafeInteger(n))return null;
+  return moneyEditText(s,signed);
+}
+function moneyField(el){return el?.matches?.('input[data-money-field]')===true;}
+function moneyCaret(value,count){
+  if(count<=0)return 0;
+  let seen=0;
+  for(let i=0;i<value.length;i++)if(value[i]!=='.'&&++seen===count)return i+1;
+  return value.length;
+}
+function moneyValidity(el){
+  const n=moneyFormCents(el.value,MONEY_SIGNED.has(el.name));
+  const valid=el.value===''||Number.isSafeInteger(n);
+  el.setCustomValidity(valid?'':'Importo non valido. Usa la virgola e al massimo due decimali.');
+}
+function updateMoneyInput(el){
+  const raw=el.value,start=el.selectionStart??raw.length,end=el.selectionEnd??start;
+  const value=moneyEditText(raw,MONEY_SIGNED.has(el.name));
+  if(value!==null&&value!==raw){
+    const count=p=>raw.slice(0,p).replace(/\./g,'').length;
+    el.value=value;el.setSelectionRange(moneyCaret(value,count(start)),moneyCaret(value,count(end)));
+  }
+  moneyValidity(el);
+}
+function moneyBeforeInput(e){
+  const el=e.target;if(!moneyField(el)||e.isComposing||!e.cancelable)return;
+  const a=el.selectionStart,b=el.selectionEnd;
+  if(e.inputType==='insertText'&&e.data==='.'){
+    e.preventDefault();
+    if(!(el.value.slice(0,a)+el.value.slice(b)).includes(',')){
+      el.setRangeText(',',a,b,'end');updateMoneyInput(el);
+    }
+  }else if(a===b&&e.inputType==='deleteContentBackward'&&a>1&&el.value[a-1]==='.'){
+    e.preventDefault();el.setRangeText('',a-2,a,'end');updateMoneyInput(el);
+  }else if(a===b&&e.inputType==='deleteContentForward'&&el.value[a]==='.'&&a+1<el.value.length){
+    e.preventDefault();el.setRangeText('',a,a+2,'start');updateMoneyInput(el);
+  }
+}
+function moneyOnInput(e){
+  const el=e.target;if(!moneyField(el))return false;
+  if(e.isComposing)return true;
+  // Fallback for keyboards that don't expose a cancelable beforeinput.
+  if(e.inputType==='insertText'&&e.data==='.'&&el.selectionStart>0&&el.value[el.selectionStart-1]==='.'){
+    const pos=el.selectionStart;
+    const rest=el.value.slice(0,pos-1)+el.value.slice(pos);
+    if(!rest.includes(','))el.setRangeText(',',pos-1,pos,'end');
+  }
+  if(['insertFromPaste','insertFromDrop','insertReplacementText'].includes(e.inputType)){
+    const value=moneyPasteText(el.value,MONEY_SIGNED.has(el.name));
+    if(value!==null)el.value=value;
+    moneyValidity(el);return true;
+  }
+  updateMoneyInput(el);return true;
+}
+function moneyOnPaste(e){
+  const el=e.target;if(!moneyField(el)||!e.clipboardData)return;
+  e.preventDefault();
+  const raw=e.clipboardData.getData('text/plain'),value=moneyPasteText(raw,MONEY_SIGNED.has(el.name));
+  if(value===null){
+    el.setCustomValidity('Importo incollato non riconosciuto. Usa ad esempio 1.234,56.');
+    el.reportValidity();moneyValidity(el);return;
+  }
+  const a=el.selectionStart,b=el.selectionEnd;
+  const proposed=el.value.slice(0,a)+value+el.value.slice(b);
+  const normalized=moneyEditText(proposed,MONEY_SIGNED.has(el.name));
+  if(normalized===null){
+    el.setCustomValidity('Importo incollato non valido per questo campo.');
+    el.reportValidity();moneyValidity(el);return;
+  }
+  el.setRangeText(value,a,b,'end');updateMoneyInput(el);
+}
+function moneyOnFocus(e){if(moneyField(e.target)&&e.target.value==='0,00')e.target.select();}
+function moneyOnBlur(e){
+  const el=e.target;if(!moneyField(el))return;
+  const n=moneyFormCents(el.value,MONEY_SIGNED.has(el.name));
+  if(Number.isSafeInteger(n))el.value=moneyFromCents(n);
+  moneyValidity(el);
+}
+// END QUADRA MONEY EDITOR
+
+function formInput(name,value='',type='text',extra=''){
+ if(type==='text'&&MONEY_FIELDS.has(name)){value=moneyInitial(value);extra+=' data-money-field autocomplete="off"';}
+ return `<input name="${name}" type="${type}" value="${esc(value)}" ${extra}>`;
+}
 function formSelect(name,options,chosen){return `<select name="${name}">${opt(options,chosen)}</select>`;}
 function moneyInput(name,value){return formInput(name,Number(value||0).toFixed(2),'text','inputmode="decimal" required placeholder="0,00"');}
 function styledFilePicker(id,accept,name=''){
@@ -659,12 +793,7 @@ function openModal(table,id=null,preset='other'){
  document.body.append(modal);
  const attachmentsEditor=table==='transactions'?setupAttachmentEditor(modal,id):null;
  const form=$('#record-form',modal);form.addEventListener('submit',async(e)=>{
-  e.preventDefault();const fd=new FormData(form);const val=(n)=>fd.get(n),cents=(n)=>{
-    const clean=String(val(n)).trim().replace(/\s/g,'').replace(',','.');
-    const number=Number(clean);
-    if(!Number.isFinite(number)||number<0)throw new Error('Importo non valido');
-    return Math.round(number*100);
-  };
+  e.preventDefault();const fd=new FormData(form);const val=(n)=>fd.get(n),cents=(n)=>requiredMoneyCents(val(n));
   let item;
   try{
    if(table==='transactions'){
