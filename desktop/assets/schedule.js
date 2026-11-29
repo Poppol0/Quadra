@@ -49,7 +49,7 @@ function scheduleEvents(from,to){
   }
   return items.sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title)||a.id.localeCompare(b.id));
 }
-const scheduleBadge={confirmed:'Confermato',declared:'Gia pagata (indicata)',unconfirmed:'Da verificare',historical:'Storico previsto',upcoming:'In programma'};
+const scheduleBadge={confirmed:'Confermato',declared:'Già pagata (indicata)',unconfirmed:'Da verificare',historical:'Storico previsto',upcoming:'In programma'};
 function scheduleTypeLabel(x){return {subscription:'Abbonamento',financing:'Finanziamento',installment:'Piano a rate',other:'Ricorrenza'}[x]||'Ricorrenza';}
 function scheduleFiltersHtml(){return `<div class="qs-filters" role="group" aria-label="Filtra tipo scadenza">${Object.entries(QUADRA_SCHEDULE_TYPES).map(([k,label])=>`<button class="chip ${ui.scheduleFilter===k?'selected':''}" data-schedule-filter="${k}" aria-pressed="${ui.scheduleFilter===k}">${label}</button>`).join('')}</div>`;}
 function scheduleCalendar(events,month){
@@ -101,7 +101,7 @@ function renderQuadraSchedule(){
   return `${pageHead('Scadenze e rate','Il calendario unico per abbonamenti, finanziamenti, acquisti dilazionati e addebiti ricorrenti.',`<button class="btn ghost" data-action="export-calendar">${icon('download',15)} Esporta su Google Calendar</button>`)}${selectOwner()}
    <div class="qs-toolbar"><div><strong>Aggiungi un impegno</strong><p class="form-hint">Le scadenze previste non incidono sul saldo finché non confermi il pagamento.</p></div><div class="qs-actions"><button class="btn primary sm" data-action="add-subscription">${icon('plus',15)} Abbonamento</button><button class="btn sm" data-action="schedule-add-financing">${icon('plus',15)} Finanziamento</button><button class="btn sm" data-action="add-payment-plan">${icon('plus',15)} Piano a rate</button><button class="btn ghost sm" data-action="schedule-add-other">${icon('plus',15)} Altra ricorrenza</button></div></div>
    ${scheduleFiltersHtml()}
-   <div class="grid kpis qs-stats">${kpi('Scadenze del mese',String(monthEvents.length),formatMonth(month),'calendar-check','accent')}${kpi('Impegni programmati',fmt(monthEvents.reduce((s,e)=>s+Number(e.amount_cents||0),0)),'Non sono tutti pagamenti effettivi','wallet')}${kpi('Gia confermate',String(done),'Pagamento registrato o dichiarato','check')}${kpi('Passate da verificare',String(due),'Nel mese selezionato','alert-circle',due?'negative':'')}</div>
+   <div class="grid kpis qs-stats">${kpi('Scadenze del mese',String(monthEvents.length),formatMonth(month),'calendar-check','accent')}${kpi('Impegni programmati',fmt(monthEvents.reduce((s,e)=>s+Number(e.amount_cents||0),0)),'Non sono tutti pagamenti effettivi','wallet')}${kpi('Già confermate',String(done),'Pagamento registrato o dichiarato','check')}${kpi('Passate da verificare',String(due),'Nel mese selezionato','alert-circle',due?'negative':'')}</div>
    ${scheduleCalendar(events,month)}
    <article class="card section-spacer"><div class="card-top"><div><h2>${chosen?'Scadenze del '+formatDate(chosen):'Scadenze di '+formatMonth(month)}</h2><p class="subheading">${chosen?'Seleziona nuovamente il giorno per tornare al mese':'Seleziona un giorno sul calendario per vedere solo le sue scadenze'}</p></div>${chosen?'<button class="btn ghost sm" data-schedule-clear>Mostra il mese</button>':`<span class="badge soft">${view.length} voci</span>`}</div>
    <div class="qs-agenda-list">${view.length?view.map(scheduleEventRow).join(''):'<div class="empty">Nessuna scadenza per il periodo selezionato.</div>'}</div></article>

@@ -49,3 +49,22 @@ test('device folder and browser modes keep relevant controls without Drive comma
   const local=renderAccountPanel({}, {mode:'local'},'Pronto');
   assert.ok(local.includes('Memoria del browser'));assert.ok(!local.includes('data-account-sync'));assert.ok(local.includes('data-recovery-local'));
 });
+
+test('calendar labels are accented and today marker fits inside narrow date cells',()=>{
+  for(const prefix of ['../dist/web/','../dist/web/beta/']){
+    const schedule=readFileSync(new URL(prefix+'schedule.js',import.meta.url),'utf8');
+    const css=readFileSync(new URL(prefix+'styles.css',import.meta.url),'utf8');
+    assert.match(schedule,/Già confermate/);
+    assert.match(schedule,/Già pagata \(indicata\)/);
+    assert.doesNotMatch(schedule,/\bGia (?:confermate|pagata)\b/);
+    const date=css.match(/\.qs-date\{([^}]+)\}/)?.[1]||'';
+    assert.match(date,/flex-wrap:wrap/);
+    assert.match(date,/width:100%/);
+    const marker=css.match(/\.qs-today \.qs-date>span\{([^}]+)\}/)?.[1]||'';
+    assert.match(marker,/width:min\(24px,100%\)/);
+    assert.match(marker,/aspect-ratio:1/);
+    assert.match(marker,/flex:none/);
+    assert.match(marker,/margin:0/);
+    assert.match(css,/\.qs-today \.qs-date>span\{width:min\(22px,100%\)\}/);
+  }
+});
