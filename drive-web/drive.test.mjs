@@ -46,3 +46,21 @@ test('strict download for synchronization is unchanged',async()=>{
   const f=fixture([meta,{...meta,version:'2'}]);
   await assert.rejects(()=>f.d.download({id:meta.id,version:'1'}),/modificato durante il download/);
 });
+
+test('reconnecting with wrong Drive account clears token',async()=>{
+  const d=new Drive({});d.tokenReady=true;d.token='fake';d.expires=Date.now()+60000;
+  d.json=async()=>({user:{permissionId:'other',emailAddress:'other@example.com'}});
+  await assert.rejects(()=>d.authorize({settings:{account:'expected'}}),/diverso/);
+  assert.equal(d.token,null);assert.equal(d.identity,null);
+});
+test('reconnecting checks the saved identity before reuse',async()=>{
+  const d=new Drive({});d.tokenReady=true;d.token='fake';d.expires=Date.now()+60000;
+  d.json=async()=>({user:{permissionId:'expected',emailAddress:'test@example.com'}});
+  assert.equal((await d.authorize({settings:{account:'expected'}})).permissionId,'expected');
+});
+test('logout during identification prevents reuse of an access token',async()=>{
+  const d=new Drive({});d.tokenReady=true;d.token='fake';d.expires=Date.now()+60000;
+  d.json=async()=>{d.clear();return {user:{permissionId:'expected'} };};
+  await assert.rejects(()=>d.authorize({settings:{account:'expected'}}),/terminata/);
+  assert.equal(d.token,null);
+});

@@ -1,6 +1,7 @@
 import {initializeApp} from 'firebase/app';
 import {getAuth,setPersistence,browserLocalPersistence,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,sendEmailVerification,sendPasswordResetEmail,reload,signOut} from 'firebase/auth';
 import {Drive} from './drive.mjs';
+import {cachedArchiveExists,driveButton} from './resume.mjs';
 import {googleMode,googleAuthConfig,authError,PRODUCTION_HOST} from './auth-flow.mjs';
 import {ArchiveSync} from './sync.mjs';
 import {needsFamily,makeMembers} from './family.mjs';
@@ -102,7 +103,7 @@ async function folderWizard(user,old=null){
   root.querySelector('[data-auto]').checked=old?.auto!==false;
   const wrap=fn=>async()=>{if(loading||!current(user,stamp))return;loading=true;try{await fn();}catch(e){failure(e);}finally{loading=false;ui();}};
   button('authorize',wrap(async()=>{
-    const identity=await drive.authorize();
+    const identity=await drive.authorize({guard:()=>current(user,stamp)});
     if(!current(user,stamp)){drive.clear();return;}
     if(old?.mode==='drive'&&identity.permissionId!==old.account)selected={data:null,backup:null};
     authorized=true;root.querySelector('[data-drive-identity]').textContent='Drive collegato: '+(identity.emailAddress||identity.displayName||'account Google');
@@ -120,7 +121,7 @@ async function folderWizard(user,old=null){
     message('Archivio autorizzato: '+file.name+'. Sarà verificato all’apertura.');
   }));
   button('finish',wrap(async()=>{
-    const s=validSettings({mode:'drive',account:drive.identity?.permissionId,data:selected.data,backup:selected.backup,auto:root.querySelector('[data-auto]').checked});
+    const s=validSettings({mode:'drive',account:drive.identity?.permissionId,accountEmail:drive.identity?.emailAddress,data:selected.data,backup:selected.backup,auto:root.querySelector('[data-auto]').checked});
     await drive.folder(s.data.id);await drive.folder(s.backup.id);
     await openArchive(user,s,{connect:true});
   }));
@@ -203,22 +204,27 @@ async function familyWizard(user,stamp){
     button('family-exit',async()=>{if(saving)return;try{await signOut(auth);location.reload();resolve(false);}catch(e){reject(e);}});
   });
 }
-function resume(user,s){
+async function resume(user,s){
   configuring=false;
-  if(s.mode!=='drive'){void openArchive(user,s,{connect:false}).catch(fatal);return;}
+  if(s.mode!=='drive'){await openArchive(user,s,{connect:false});return;}
   const stamp=epoch;
+  const namespace=archiveNamespace(config.projectId,user.uid,s);
+  root.innerHTML='<div class="boot">Quadra <p>Apertura del tuo archivio…</p></div>';
+  const cached=await cachedArchiveExists(indexedDB,namespace).catch(()=>false);
+  if(!current(user,stamp))return;
+  if(cached){await openArchive(user,s,{connect:false,requireCache:true});return;}
+  // No saved copy: a new device must recover the original Drive archive first.
   root.innerHTML=baseHTML('ARCHIVIO CONFIGURATO','Riparti dai tuoi conti',
     '<p data-resume-data></p><div class="welcome-actions"><button class="btn primary" data-connect disabled>Collega Drive e sincronizza</button><button class="btn" data-offline>Continua con copia locale</button><button class="btn ghost" data-config>Configura altre cartelle</button><button class="btn ghost" data-logout>Esci</button></div><p class="welcome-note">Per accedere a Drive, Google richiede un’autorizzazione. Se non esiste ancora una copia locale, collegati prima a Drive.</p>');
   root.querySelector('[data-resume-data]').textContent='Dati: '+s.data.name+' · Backup: '+s.backup.name;
   const connect=button('connect',busyUI(async()=>{
-    const identity=await drive.authorize();
-    if(identity.permissionId!==s.account){drive.clear();throw Error('Accedi con il Google Drive già associato.');}
-    await openArchive(user,s,{connect:true});
+    const identity=await drive.authorize({settings:s,guard:()=>current(user,stamp)});
+    await openArchive(user,{...s,accountEmail:identity.emailAddress||s.accountEmail},{connect:true});
   }));
   button('offline',busyUI(()=>openArchive(user,s,{connect:false,requireCache:true})));
   button('config',()=>{if(!loading)chooseStorage(user,s);});
   button('logout',busyUI(()=>signOut(auth)));
-  if(navigator.onLine)drive.prepare().then(()=>{if(current(user,stamp)&&connect.isConnected)connect.disabled=false;}).catch(failure);
+  if(navigator.onLine)drive.prepareToken().then(()=>{if(current(user,stamp)&&connect.isConnected)connect.disabled=false;}).catch(failure);
 }
 function scriptLoad(url){
   return new Promise((resolve,reject)=>{
@@ -241,13 +247,22 @@ function confirmation(kind){
   return ask('Aggiornare dalla copia Drive?','Salva o annulla eventuali modifiche non ancora confermate. La copia locale precedente viene conservata per il recupero.',[['Annulla',false],['Aggiorna',true]]);
 }
 const statuses={synced:'Sincronizzato',multiple:'Conflitto: più revisioni su Drive. Nessuna copia è stata eliminata. Esporta i dati e verifica le revisioni.',missing:'Archivio o revisione non più visibile. Nessun dato sovrascritto.',choice:'Copie diverse: premi Sincronizza per scegliere esplicitamente.',new:'Archivio Drive non inizializzato: premi Sincronizza per confermare.', 'remote-pending':'Nuove modifiche su Drive: premi Sincronizza per aggiornare.', 'local-pending':'Modifiche locali in attesa di invio.'};
-function setStatus(text){statusText=text;for(const n of document.querySelectorAll('[data-account-status]'))if(n.textContent!==text)n.textContent=text;}
-const statusObserver=new MutationObserver(()=>{for(const n of document.querySelectorAll('[data-account-status]'))if(n.textContent!==statusText)n.textContent=statusText;});
+const driveConnected=()=>!!(activeSettings?.mode==='drive'&&drive.valid()&&drive.identity?.permissionId===activeSettings.account);
+function refreshIndicators(){
+  for(const n of document.querySelectorAll('[data-account-status]'))if(n.textContent!==statusText)n.textContent=statusText;
+  for(const n of document.querySelectorAll('[data-account-drive]')){
+    const label=driveButton(driveConnected());
+    if(n.textContent!==label)n.textContent=label;
+    if(n.title!==statusText)n.title=statusText;
+  }
+}
+function setStatus(text){statusText=text;refreshIndicators();}
+const statusObserver=new MutationObserver(refreshIndicators);
 function serial(fn){const next=queue.catch(()=>{}).then(fn);queue=next.catch(()=>{});return next;}
 function sync(mode='manual'){
   return serial(async()=>{
     if(!engine)return {status:'local'};
-    if(!drive.valid()){setStatus('Copia locale. Ricollega Google Drive per sincronizzare.');return {status:'offline'};}
+    if(!driveConnected()){setStatus('Cartelle Drive memorizzate. Copia locale attiva; premi Collega Drive per sincronizzare.');return {status:'offline'};}
     setStatus('Sincronizzazione in corso…');
     try{
       const result=await engine.sync(mode,confirmation);
@@ -280,15 +295,16 @@ function flushFolder(manual=false){
 }
 function installControls(user,s){
   const localControls=window.QuadraLocalFolder.controls;
-  window.QuadraDrive={startup:async()=>{},controls:()=>s.mode==='drive'?'<button type="button" class="btn" data-account-sync>Sincronizza</button>':''};
-  window.QuadraLocalFolder={...window.QuadraLocalFolder,persist:async()=>{schedule();},controls:()=>'<article class="card"><h2>Account e sincronizzazione</h2><p>'+esc(user.email||'Account Quadra')+'</p><p data-account-status role="status">'+esc(statusText)+'</p>'+(s.mode==='drive'?'<p>Cartella dati: '+esc(s.data.name)+'</p><p>Cartella backup: '+esc(s.backup.name)+'</p><p>Sincronizzazione '+(s.auto?'automatica':'manuale')+'</p><div class="backup-actions"><button class="btn" data-account-connect>Ricollega Google Drive</button><button class="btn" data-account-sync>Sincronizza</button><button class="btn" data-account-backup>Backup su Drive</button></div>':s.mode==='folder'?'<p>Cartella dati: '+esc(s.dataName)+'</p><p>Cartella backup: '+esc(s.backupName)+'</p><div class="backup-actions"><button class="btn" data-account-permitdata>Autorizza cartella dati</button><button class="btn" data-account-permitbackup>Autorizza cartella backup</button><button class="btn" data-account-foldercopy>Salva copie nelle cartelle</button></div>':'<p>Archivio sul dispositivo.</p>')+'<div class="backup-actions"><button class="btn" data-account-config>Configura altro archivio</button><button class="btn" data-account-logout>Esci</button></div></article>'+localControls()};
+  window.QuadraDrive={startup:async()=>{},controls:()=>s.mode==='drive'?'<button type="button" class="btn sm" data-account-drive>'+driveButton(driveConnected())+'</button>':''};
+  window.QuadraLocalFolder={...window.QuadraLocalFolder,persist:async()=>{schedule();},controls:()=>'<article class="card"><h2>Account e sincronizzazione</h2><p>'+esc(user.email||'Account Quadra')+'</p><p data-account-status role="status">'+esc(statusText)+'</p>'+(s.mode==='drive'?'<p>Cartella dati: '+esc(s.data.name)+'</p><p>Cartella backup: '+esc(s.backup.name)+'</p><p>Sincronizzazione '+(s.auto?'automatica':'manuale')+'</p><div class="backup-actions"><button class="btn" data-account-connect>Rinnova accesso Drive</button><button class="btn" data-account-sync>Sincronizza</button><button class="btn" data-account-backup>Backup su Drive</button></div>':s.mode==='folder'?'<p>Cartella dati: '+esc(s.dataName)+'</p><p>Cartella backup: '+esc(s.backupName)+'</p><div class="backup-actions"><button class="btn" data-account-permitdata>Autorizza cartella dati</button><button class="btn" data-account-permitbackup>Autorizza cartella backup</button><button class="btn" data-account-foldercopy>Salva copie nelle cartelle</button></div>':'<p>Archivio sul dispositivo.</p>')+'<div class="backup-actions"><button class="btn" data-account-config>Configura altro archivio</button><button class="btn" data-account-logout>Esci</button></div></article>'+localControls()};
   window.QuadraAccountStorage=()=>({data_dir:s.mode==='drive'?'Google Drive / '+s.data.name+' (copia locale su questo dispositivo)':s.mode==='folder'?s.dataName+' (copia locale nel browser)':'Archivio privato del browser',backup_dir:s.mode==='drive'?'Google Drive / '+s.backup.name:s.mode==='folder'?s.backupName:'Download sul dispositivo',directory_picker_available:false,data_dir_locked:true});
   window.QuadraDriveBackup=s.mode==='drive'?()=>serial(async()=>{check();const file=await engine.backup();setStatus('Backup Drive verificato: '+file.name);return file.name;}):s.mode==='folder'?()=>serial(async()=>{check();const name=await folderEngine.snapshot('backup');setStatus('Backup verificato: '+name);return name;}):null;
   statusObserver.observe(root,{childList:true,subtree:true});
   let handling=false;
   document.addEventListener('click',async e=>{
     const el=e.target.closest('button');if(!el||handling)return;
-    const cmd=['connect','sync','backup','config','logout','permitdata','permitbackup','foldercopy'].find(k=>el.hasAttribute('data-account-'+k));
+    let cmd=['connect','sync','backup','config','logout','permitdata','permitbackup','foldercopy'].find(k=>el.hasAttribute('data-account-'+k));
+    if(el.hasAttribute('data-account-drive'))cmd=driveConnected()?'sync':'connect';
     if(!cmd)return;
     handling=true;el.disabled=true;
     try{
@@ -298,13 +314,14 @@ function installControls(user,s){
         await flushFolder();
       }else if(cmd==='foldercopy'){await flushFolder(true);notify('Copie verificate.');}
       else if(cmd==='connect'){
-        if(!drive.ready){await drive.prepare();notify('Premi di nuovo Ricollega Google Drive per autorizzare.');return;}
+        if(!drive.tokenReady){await drive.prepareToken();notify('Premi di nuovo Collega Drive per autorizzare.');return;}
         if(document.querySelector('.modal-backdrop'))throw Error('Chiudi prima le finestre di modifica.');
-        const identity=await drive.authorize();
-        if(identity.permissionId!==s.account){drive.clear();throw Error('Account Drive diverso da quello associato');}
+        const identity=await drive.authorize({settings:activeSettings,guard:()=>opened&&auth.currentUser?.uid===user.uid});
+        activeSettings=savePreference(localStorage,config.projectId,user.uid,{...activeSettings,accountEmail:identity.emailAddress||activeSettings.accountEmail});
+        setStatus('Google Drive collegato.');
         await sync();
       }else if(cmd==='sync'){
-        if(!drive.valid()){notify('Ricollega Google Drive dalle Impostazioni.',true);return;}
+        if(!driveConnected()){notify('Premi Collega Drive per rinnovare l’accesso.',true);return;}
         if(document.querySelector('.modal-backdrop'))throw Error('Chiudi prima le finestre di modifica.');
         await sync();
       }else if(cmd==='backup'){await window.QuadraDriveBackup();notify('Backup Drive completato.');}
@@ -319,8 +336,16 @@ function installControls(user,s){
   });
   window.addEventListener('online',()=>{if(s.auto)void sync('auto');});
   window.addEventListener('offline',()=>setStatus('Offline: le modifiche restano sul dispositivo.'));
-  if(s.mode==='drive'&&s.auto)interval=setInterval(()=>{if(document.visibilityState==='visible'&&!dirty&&drive.valid()&&!document.querySelector('.modal-backdrop'))void sync('auto');},60000);
-  if(s.mode==='drive'&&!drive.ready&&navigator.onLine)void drive.prepare().catch(()=>{});
+  if(s.mode==='drive'){
+    const refreshConnection=()=>{
+      if(document.visibilityState!=='visible')return;
+      if(!driveConnected())setStatus('Cartelle Drive memorizzate. Copia locale attiva; premi Collega Drive per sincronizzare.');
+      else if(s.auto&&!dirty&&!document.querySelector('.modal-backdrop'))void sync('auto');
+    };
+    interval=setInterval(refreshConnection,60000);
+    document.addEventListener('visibilitychange',refreshConnection);
+    if(!drive.tokenReady&&navigator.onLine)void drive.prepareToken().catch(()=>{});
+  }
 }
 async function openArchive(user,raw,{connect,requireCache=false,pair=null,archive=null}){
   if(opened)return;
@@ -328,21 +353,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
   if(!current(user,stamp))return;
   // Read cached presence before loading scripts or creating a default archive.
   const namespace=archiveNamespace(config.projectId,user.uid,s);
-  const cacheExists=async()=>{
-    const dbName='quadra-account-'+namespace;
-    if(typeof indexedDB.databases==='function'){
-      const list=await indexedDB.databases();if(!list.some(d=>d.name===dbName))return false;
-    }
-    return new Promise((resolve,reject)=>{
-      const req=indexedDB.open(dbName,1);let created=false;
-      req.onupgradeneeded=()=>{created=true;req.transaction.abort();};
-      req.onerror=()=>created?resolve(false):reject(req.error);
-      req.onsuccess=()=>{const db=req.result;if(!db.objectStoreNames.contains('workspace')){db.close();resolve(false);return;}
-        const tx=db.transaction('workspace','readonly'),r=tx.objectStore('workspace').get('current');
-        r.onsuccess=()=>resolve(!!r.result);r.onerror=()=>reject(r.error);tx.oncomplete=()=>db.close();tx.onabort=()=>db.close();};
-    });
-  };
-  if(requireCache&&!(await cacheExists()))throw Error('Su questo dispositivo non esiste ancora una copia: collega Google Drive.');
+  if(requireCache&&!(await cachedArchiveExists(indexedDB,namespace)))throw Error('Su questo dispositivo non esiste ancora una copia: collega Google Drive.');
   if(!current(user,stamp))return;
   window.QuadraAccountNamespace=namespace;
   window.QuadraAccountGuard=()=>current(user,stamp);
@@ -360,7 +371,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
       if(connect){
         const result=await sync('startup');
         if(result.status!=='synced'&&!(await ask('Sincronizzazione non completata',statuses[result.status]||statusText,[['Riprova configurazione',false],['Apri solo copia locale',true]])))throw Error('Apertura annullata. Nessun archivio Drive sovrascritto.');
-      }else setStatus('Copia locale: ricollega Google Drive.');
+      }else setStatus('Cartelle Drive memorizzate. Copia locale attiva; premi Collega Drive per sincronizzare.');
     }else if(s.mode==='folder'){
       engine=null;
       const handles=pair||await store.read('folder-handles');
@@ -391,7 +402,7 @@ async function accountReady(user){
   if(!user.emailVerified){verify(user);return;}
   const s=readPreference(localStorage,config.projectId,user.uid);
   const key=preferenceKey(config.projectId,user.uid)+':configure',reconfigure=sessionStorage.getItem(key)==='1';sessionStorage.removeItem(key);
-  if(reconfigure||!s)chooseStorage(user,s);else resume(user,s);
+  if(reconfigure||!s)chooseStorage(user,s);else await resume(user,s);
 }
 if('serviceWorker'in navigator)navigator.serviceWorker.register(path+'/sw.js',{scope:path+'/'}).then(reg=>{
   const notice=()=>{if(!reg.waiting)return;let el=document.getElementById('quadra-update-notice');if(!el){el=document.createElement('aside');el.id='quadra-update-notice';el.className='quadra-update-notice';document.body.append(el);}el.textContent='Aggiornamento disponibile. Salva il lavoro, chiudi tutte le finestre di Quadra e riapri l’app.';};

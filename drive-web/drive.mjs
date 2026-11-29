@@ -1,4 +1,5 @@
 import {isId,isHash,PROTOCOL,parseGraph} from './model.mjs';
+import {drivePrompt} from './resume.mjs';
 const API='https://www.googleapis.com/drive/v3/';
 const MAX=200*1024*1024;
 const fields='id,name,mimeType,parents,version,headRevisionId,sha256Checksum,trashed,size,appProperties,capabilities(canAddChildren,canDownload)';
@@ -15,30 +16,43 @@ function loadScript(src,ready){
   });
 }
 export class Drive {
-  constructor(config){this.config=config;this.token=null;this.expires=0;this.ready=false;}
+  constructor(config){this.config=config;this.token=null;this.expires=0;this.ready=false;this.tokenReady=false;this.tokenPreparation=null;this.generation=0;}
+  async prepareToken(){
+    if(this.tokenReady)return;
+    if(!this.tokenPreparation)this.tokenPreparation=loadScript('https://accounts.google.com/gsi/client',()=>!!window.google?.accounts?.oauth2).then(()=>{this.tokenReady=true;}).finally(()=>{this.tokenPreparation=null;});
+    await this.tokenPreparation;
+  }
   async prepare(){
     if(this.ready)return;
-    await Promise.all([loadScript('https://accounts.google.com/gsi/client',()=>!!window.google?.accounts?.oauth2),loadScript('https://apis.google.com/js/api.js',()=>!!window.gapi)]);
+    await Promise.all([this.prepareToken(),loadScript('https://apis.google.com/js/api.js',()=>!!window.gapi)]);
     await new Promise((resolve,reject)=>gapi.load('picker',{callback:resolve,onerror:()=>reject(new Error('Picker non disponibile')),timeout:15000,ontimeout:()=>reject(new Error('Picker non disponibile'))}));
     this.ready=true;
   }
   valid(){return !!this.token&&Date.now()<this.expires;}
-  clear(){this.token=null;this.expires=0;this.identity=null;}
-  async authorize(){
-    if(!this.ready)throw new Error('Carica i servizi Google prima di collegare Drive.');
+  clear(){this.generation++;this.token=null;this.expires=0;this.identity=null;}
+  async authorize({settings=null,guard=()=>true}={}){
+    if(!this.tokenReady)throw new Error('Carica i servizi Google prima di collegare Drive.');
+    const generation=this.generation;
+    const check=()=>{if(generation!==this.generation||!guard())throw Error('Sessione terminata');};
+    check();
     if(!this.valid()){
       const result=await new Promise((resolve,reject)=>{
         const client=google.accounts.oauth2.initTokenClient({client_id:this.config.clientId,scope,include_granted_scopes:false,
           callback:r=>r.error||!r.access_token?reject(new Error('Autorizzazione Drive non riuscita: '+(r.error||'token assente'))):resolve(r),
           error_callback:()=>reject(new Error('Finestra Google chiusa o bloccata'))});
-        client.requestAccessToken({prompt:'select_account'});
+        client.requestAccessToken(drivePrompt(settings));
       });
+      check();
       if(!google.accounts.oauth2.hasGrantedAllScopes(result,scope))throw new Error('Autorizzazione Drive non concessa');
       this.token=result.access_token;this.expires=Date.now()+Number(result.expires_in||0)*1000-60000;
     }
-    const user=(await this.json('about?fields=user(permissionId,emailAddress,displayName)')).user;
-    if(!user?.permissionId)throw new Error('Impossibile identificare l’account Drive');
-    this.identity=user;return user;
+    try{
+      const user=(await this.json('about?fields=user(permissionId,emailAddress,displayName)')).user;
+      check();
+      if(!user?.permissionId)throw new Error('Impossibile identificare l’account Drive');
+      if(settings?.account&&user.permissionId!==settings.account)throw Error('Account Drive diverso da quello associato. Ricollega l’account corretto.');
+      this.identity=user;return user;
+    }catch(error){if(generation===this.generation)this.clear();throw error;}
   }
   async request(path,opts={}){
     if(!this.valid())throw new Error('Collega nuovamente Google Drive');

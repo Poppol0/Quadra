@@ -10,7 +10,8 @@ export function validSettings(value){
   if(value.mode!=='drive'||!isId(value.account))throw new Error('Configurazione Drive non valida');
   assertFolders(value.data,value.backup);
   const folder=f=>{if(typeof f.name!=='string'||!f.name.length||f.name.length>1024)throw new Error('Nome cartella non valido');return {id:f.id,name:f.name};};
-  return {mode:'drive',account:value.account,data:folder(value.data),backup:folder(value.backup),auto:value.auto!==false};
+  const email=typeof value.accountEmail==='string'?value.accountEmail.trim():'';
+  return {mode:'drive',account:value.account,data:folder(value.data),backup:folder(value.backup),auto:value.auto!==false,...(email.length<=254&&/^[^\s@]+@[^\s@]+$/.test(email)?{accountEmail:email}:{})};
 }
 export function preferenceKey(project,uid){
   if(!textId(project)||!textId(uid))throw new Error('Identità Quadra non valida');

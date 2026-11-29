@@ -28,3 +28,11 @@ test('local folder archives isolated by selected folder ID and account',()=>{
   assert.notEqual(archiveNamespace('p','a',f),archiveNamespace('p','a',{mode:'local'}));
   assert.equal(validSettings({...f,handle:'not serialized'}).handle,undefined);
 });
+
+test('remember verified Drive email without changing archive identity or storing tokens',()=>{
+  const saved=validSettings({...drive,accountEmail:'test@example.com',access_token:'secret',refresh_token:'secret'});
+  assert.equal(saved.accountEmail,'test@example.com');
+  assert.equal(saved.access_token,undefined);assert.equal(saved.refresh_token,undefined);
+  assert.equal(archiveNamespace('p','a',drive),archiveNamespace('p','a',saved));
+  assert.equal(validSettings({...drive,accountEmail:'invalid'}).accountEmail,undefined);
+});
