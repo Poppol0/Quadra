@@ -19,4 +19,5 @@ const shell=['/','/index.html',...(await readdir(out)).filter(n=>n!=='sw.js'&&/\
 const hash=createHash('sha256');for(const path of shell.filter(p=>p!=='/'))hash.update(await readFile(resolve(out,'.'+path)));
 await write('sw.js',makeWorker(shell.map(p=>prefix+p),hash.digest('hex').slice(0,20),prefix));
 if(beta){const html=await readFile(resolve(web,'index.html'),'utf8');if(html.includes('account-start.js'))throw new Error('La versione stabile non deve essere sostituita');}
+await cp(resolve(root,'drive-web/public-info'),resolve(web,'informazioni'),{recursive:true});
 console.log('Quadra Account + Drive: '+(beta?'beta isolata in dist/web/beta; versione stabile invariata.':'build in dist/web. Non pubblicare prima del collaudo reale.'));

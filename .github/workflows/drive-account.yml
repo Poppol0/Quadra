@@ -49,6 +49,9 @@ jobs:
           grep -q '/beta/account-start.js' dist/web/beta/index.html
           ! grep -q 'account-start.js' dist/web/index.html
           grep -q 'quadra-beta-shell-' dist/web/beta/sw.js
+          for f in index.html privacy.html termini.html site.css; do test -s "dist/web/informazioni/$f"; done
+          grep -q '/informazioni/privacy.html' dist/web/informazioni/index.html
+          grep -q 'drive.file' dist/web/informazioni/privacy.html
       - uses: actions/upload-artifact@v4
         with:
           name: quadra-drive-build-CI-NOT-FOR-USE
