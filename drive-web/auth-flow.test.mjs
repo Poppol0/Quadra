@@ -1,0 +1,10 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {googleMode,googleAuthConfig,authError,PRODUCTION_HOST} from './auth-flow.mjs';
+const origin={protocol:'https:',hostname:PRODUCTION_HOST,search:''};
+test('mobile redirect',()=>{for(const userAgent of ['iPhone','Android','iPad'])assert.equal(googleMode({...origin,userAgent}),'redirect');assert.equal(googleMode({...origin,platform:'MacIntel',maxTouchPoints:5}),'redirect');});
+test('desktop popup',()=>assert.equal(googleMode({...origin,userAgent:'Windows Chrome'}),'popup'));
+test('explicit alternate mode',()=>{assert.equal(googleMode({...origin,search:'?google=redirect'}),'redirect');assert.equal(googleMode({...origin,userAgent:'iPhone',search:'?google=popup'}),'popup');});
+test('redirect only on approved HTTPS origin',()=>{for(const o of [{...origin,hostname:'unknown.example'},{...origin,protocol:'http:'}])assert.equal(googleMode({...o,search:'?google=redirect',userAgent:'iPhone'}),'popup');});
+test('preserve Firebase project',()=>{const c={projectId:'quadra-516113',apiKey:'test',authDomain:'quadra-516113.firebaseapp.com'};assert.deepEqual(googleAuthConfig(c,'popup'),c);assert.deepEqual(googleAuthConfig(c,'redirect'),{...c,authDomain:PRODUCTION_HOST});assert.equal(c.authDomain,'quadra-516113.firebaseapp.com');});
+test('popup error points to full browser and alternate mode',()=>assert.match(authError({code:'auth/popup-closed-by-user'}),/Safari.*senza popup/));

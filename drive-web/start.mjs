@@ -1,16 +1,19 @@
 import {initializeApp} from 'firebase/app';
-import {getAuth,setPersistence,browserLocalPersistence,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,GoogleAuthProvider,signInWithPopup,sendEmailVerification,sendPasswordResetEmail,reload,signOut} from 'firebase/auth';
+import {getAuth,setPersistence,browserLocalPersistence,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,sendEmailVerification,sendPasswordResetEmail,reload,signOut} from 'firebase/auth';
 import {Drive} from './drive.mjs';
+import {googleMode,googleAuthConfig,authError,PRODUCTION_HOST} from './auth-flow.mjs';
 import {ArchiveSync} from './sync.mjs';
 import {needsFamily,makeMembers} from './family.mjs';
 import {supportsFolders,checkHandles,archivesIn,FolderArchive} from './folder.mjs';
 import {validSettings,archiveNamespace,readPreference,savePreference,preferenceKey} from './settings.mjs';
 
 const config=__QUADRA_FIREBASE__,driveConfig=__QUADRA_DRIVE__,scripts=__QUADRA_SCRIPTS__,path=__QUADRA_PATH__;
-const auth=getAuth(initializeApp(config)),root=document.getElementById('app'),drive=new Drive(driveConfig);
+const mode=googleMode({protocol:location.protocol,hostname:location.hostname,search:location.search,userAgent:navigator.userAgent,platform:navigator.platform,maxTouchPoints:navigator.maxTouchPoints});
+const auth=getAuth(initializeApp(googleAuthConfig(config,mode))),root=document.getElementById('app'),drive=new Drive(driveConfig);
 let uid=null,epoch=0,opened=false,loading=false,configuring=false,activeSettings=null,engine=null,store=null,folderEngine=null;
 let queue=Promise.resolve(),timer=null,interval=null,dirty=false,statusText='Non sincronizzato',activeUser=null;
-const errText=e=>e?.code?.startsWith('auth/')?'Accesso non riuscito ('+e.code+'). Controlla credenziali e configurazione.':String(e?.message||e);
+const errText=authError;
+let redirectError=null;
 const current=(user,stamp)=>auth.currentUser?.uid===user.uid&&epoch===stamp;
 const check=()=>{if(!opened||!activeUser||auth.currentUser?.uid!==activeUser.uid)throw Error('Sessione terminata');};
 const notify=(message,error=false)=>typeof window.toast==='function'?window.toast(message,error):console.info(message);
@@ -31,7 +34,7 @@ function busyUI(fn){
 function login(){
   opened=false;uid=null;activeUser=null;drive.clear();
   root.innerHTML=baseHTML('PASSAGGIO 1 DI 3','Accedi al tuo spazio',
-    '<p>I tuoi conti restano sul dispositivo o nel tuo Google Drive.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button></form><p class="welcome-note">Quadra è in collaudo. Utilizza solo dati fittizi.</p>');
+    '<p>I tuoi conti restano sul dispositivo o nel tuo Google Drive.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button><button type="button" class="btn ghost" data-google-alternate hidden></button><p class="welcome-note" data-google-help></p></form><p class="welcome-note">Quadra è in collaudo. Utilizza solo dati fittizi.</p>');
   const form=root.querySelector('form'),email=()=>form.elements.email.value.trim(),password=()=>form.elements.password.value;
   form.onsubmit=e=>{e.preventDefault();void busyUI(()=>signInWithEmailAndPassword(auth,email(),password()))();};
   button('create',()=>{if(!loading)register(email());});
@@ -39,7 +42,18 @@ function login(){
     if(!email()||!email().includes('@'))throw Error('Inserisci un indirizzo email valido');
     await sendPasswordResetEmail(auth,email());message('Se l’account esiste, riceverai le istruzioni per reimpostare la password.');
   }));
-  button('google',busyUI(()=>signInWithPopup(auth,new GoogleAuthProvider())));
+  const alt=root.querySelector('[data-google-alternate]'),help=root.querySelector('[data-google-help]');
+  if(location.protocol==='https:'&&location.hostname===PRODUCTION_HOST){
+    alt.hidden=false;alt.textContent=mode==='redirect'?'Usa finestra popup':'Accesso Google senza popup';
+    alt.onclick=()=>{if(loading)return;const url=new URL(location.href);url.searchParams.set('google',mode==='redirect'?'popup':'redirect');location.assign(url.href);};
+  }
+  help.textContent=mode==='redirect'?'Accedi nella pagina Google e torna a Quadra. Se hai aperto il link dentro un’altra app, aprilo direttamente in Safari o Chrome.':'Se Google non si apre, usa Safari o Chrome e prova l’accesso senza popup.';
+  button('google',busyUI(async()=>{
+    const provider=new GoogleAuthProvider();
+    if(mode==='redirect')await signInWithRedirect(auth,provider);
+    else await signInWithPopup(auth,provider);
+  }));
+  if(redirectError){failure(redirectError);redirectError=null;}
 }
 function register(initialEmail=''){
   root.innerHTML=baseHTML('PASSAGGIO 1 DI 3','Crea il tuo account',
@@ -384,7 +398,9 @@ if('serviceWorker'in navigator)navigator.serviceWorker.register(path+'/sw.js',{s
   notice();reg.addEventListener('updatefound',()=>{reg.installing?.addEventListener('statechange',notice);});
   window.addEventListener('focus',()=>void reg.update().catch(()=>{}));
 }).catch(()=>{});
-setPersistence(auth,browserLocalPersistence).then(()=>{
+setPersistence(auth,browserLocalPersistence).then(async()=>{
+  if(mode==='redirect'){try{await getRedirectResult(auth);}catch(e){redirectError=e;}}
+
   onAuthStateChanged(auth,async user=>{
     if(opened||window.QuadraAccountNamespace){if(!user||user.uid!==uid){epoch++;clearTimeout(timer);clearInterval(interval);drive.clear();root.replaceChildren();location.reload();}return;}
     if(!user){epoch++;login();return;}

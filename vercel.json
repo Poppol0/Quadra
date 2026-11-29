@@ -5,7 +5,7 @@
   "outputDirectory": "dist/web",
   "headers": [
     {
-      "source": "/(.*)",
+      "source": "/((?!__/auth/|__/firebase/).*)",
       "headers": [
         {
           "key": "X-Content-Type-Options",
@@ -76,6 +76,28 @@
           "value": "noindex, nofollow"
         }
       ]
+    },
+    {
+      "source": "/__/auth/:path*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        }
+      ]
+    },
+    {
+      "source": "/__/firebase/init.json",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
     }
   ],
   "git": {
@@ -89,6 +111,16 @@
       "source": "/beta",
       "destination": "/beta/index.html",
       "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/__/auth/:path*",
+      "destination": "https://quadra-516113.firebaseapp.com/__/auth/:path*"
+    },
+    {
+      "source": "/__/firebase/init.json",
+      "destination": "https://quadra-516113.firebaseapp.com/__/firebase/init.json"
     }
   ]
 }
