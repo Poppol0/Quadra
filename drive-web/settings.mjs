@@ -3,6 +3,10 @@ const textId=v=>typeof v==='string'&&v.length>0&&v.length<=200;
 export function validSettings(value){
   if(!value||typeof value!=='object')throw new Error('Configurazione archivio non valida');
   if(value.mode==='local')return {mode:'local'};
+  if(value.mode==='folder'){
+    if(!isId(value.folderId)||!textId(value.dataName)||!textId(value.backupName))throw Error('Cartelle locali non valide');
+    return {mode:'folder',folderId:value.folderId,dataName:value.dataName,backupName:value.backupName,auto:value.auto!==false};
+  }
   if(value.mode!=='drive'||!isId(value.account))throw new Error('Configurazione Drive non valida');
   assertFolders(value.data,value.backup);
   const folder=f=>{if(typeof f.name!=='string'||!f.name.length||f.name.length>1024)throw new Error('Nome cartella non valido');return {id:f.id,name:f.name};};
@@ -14,7 +18,7 @@ export function preferenceKey(project,uid){
 }
 export function archiveNamespace(project,uid,settings){
   const s=validSettings(settings);preferenceKey(project,uid);
-  return encodeURIComponent(JSON.stringify([project,uid,s.mode,...(s.mode==='drive'?[s.account,s.data.id]:[])]));
+  return encodeURIComponent(JSON.stringify([project,uid,s.mode,...(s.mode==='drive'?[s.account,s.data.id]:s.mode==='folder'?[s.folderId]:[])]));
 }
 export function readPreference(storage,project,uid){
   const raw=storage.getItem(preferenceKey(project,uid));

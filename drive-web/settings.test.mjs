@@ -20,3 +20,11 @@ test('preferences isolated by project and uid',()=>{
   assert.equal(readPreference(storage,'q','a'),null);
   assert.equal(readPreference(storage,'p','a').data.id,'d1');
 });
+
+test('local folder archives isolated by selected folder ID and account',()=>{
+  const f={mode:'folder',folderId:'one',dataName:'Dati',backupName:'Backup',auto:true};
+  assert.notEqual(archiveNamespace('p','a',f),archiveNamespace('p','a',{...f,folderId:'two'}));
+  assert.notEqual(archiveNamespace('p','a',f),archiveNamespace('p','b',f));
+  assert.notEqual(archiveNamespace('p','a',f),archiveNamespace('p','a',{mode:'local'}));
+  assert.equal(validSettings({...f,handle:'not serialized'}).handle,undefined);
+});
