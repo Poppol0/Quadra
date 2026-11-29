@@ -1,4 +1,4 @@
-import {isId,isHash,PROTOCOL,parseGraph} from './model.mjs';
+import {isId,isHash,PROTOCOL,ROLLING_PROTOCOL,ROLLING_NAME,parseGraph} from './model.mjs';
 import {drivePrompt} from './resume.mjs';
 const API='https://www.googleapis.com/drive/v3/';
 const MAX=200*1024*1024;
@@ -73,7 +73,7 @@ export class Drive {
     const headers=new Headers(opts.headers);headers.set('Authorization','Bearer '+this.token);
     const response=await fetch(u.href,{...opts,headers,credentials:'omit',cache:'no-store',redirect:'error',signal:opts.signal||AbortSignal.timeout(120000)});
     if(response.status===401){this.clear();throw new Error('Autorizzazione Drive scaduta. Ricollega Google Drive.');}
-    if(!response.ok)throw new Error('Google Drive: richiesta non riuscita ('+response.status+'). Controlla autorizzazioni, quota e connessione.');
+    if(!response.ok){const e=new Error('Google Drive: richiesta non riuscita ('+response.status+'). Controlla autorizzazioni, quota e connessione.');e.status=response.status;throw e;}
     return response;
   }
   async json(path,opts){return (await this.request(path,opts)).json();}
@@ -165,17 +165,74 @@ export class Drive {
     }
     throw Error('Backup caricato ma verifica non conclusa: metadati Drive in aggiornamento. Riprova senza creare un’altra copia.');
   }
-  async upload(folder,name,blob,appProperties={}){
+  async upload(folder,name,blob,appProperties={},existing=null){
     if(!blob.size||blob.size>MAX)throw new Error('ZIP oltre 200 MB: esporta e gestisci manualmente');
     await this.folder(folder);
-    const metadata={name,parents:[folder],mimeType:'application/zip',appProperties};
-    const r=await this.request('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields='+encodeURIComponent(fields),{
-      method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':'application/zip','X-Upload-Content-Length':String(blob.size)},body:JSON.stringify(metadata)});
+    if(existing!==null&&!isId(existing))throw Error('ID archivio non valido');
+    const metadata={name,mimeType:'application/zip',appProperties,...(existing?{}:{parents:[folder]})};
+    const r=await this.request('https://www.googleapis.com/upload/drive/v3/files'+(existing?'/'+encodeURIComponent(existing):'')+'?uploadType=resumable&keepRevisionForever=false&fields='+encodeURIComponent(fields),{
+      method:existing?'PATCH':'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':'application/zip','X-Upload-Content-Length':String(blob.size)},body:JSON.stringify(metadata)});
     const url=r.headers.get('Location');
     if(!url||new URL(url).origin!=='https://www.googleapis.com')throw new Error('Sessione di caricamento Drive non disponibile');
     const result=await (await this.request(url,{method:'PUT',headers:{'Content-Type':'application/zip'},body:blob})).json();
-    if(!isId(result.id)||!result.version||!result.parents?.includes(folder)||Number(result.size)!==blob.size)throw new Error('Caricamento non confermato: controlla le revisioni prima di riprovare');
+    if(!isId(result.id)||(existing&&result.id!==existing)||!result.version||!result.parents?.includes(folder)||Number(result.size)!==blob.size)throw new Error('Caricamento non confermato: controlla le revisioni prima di riprovare');
     return result;
+  }
+  async nextFileId(){
+    const r=await this.json('files/generateIds?count=1&space=drive&type=files');
+    const id=r.ids?.[0];if(!isId(id))throw Error('Google Drive non ha restituito un ID valido');return id;
+  }
+  rollingProperties(hash,lock,origin,originVersion){
+    if(!isHash(hash)||!isId(lock))throw Error('Metadati sincronizzazione non validi');
+    return {quadraProtocol:ROLLING_PROTOCOL,quadraHash:hash,quadraLock:lock,quadraOrigin:origin||'',quadraOriginVersion:String(originVersion||'0')};
+  }
+  async createRolling(folder,blob,hash,origin=null,guard=()=>true){
+    const next=await this.nextFileId();
+    if(!guard())throw Error('Sessione terminata');
+    const before=await this.graph(folder);
+    if(before.heads.length!==(origin?1:0)||(origin&&(before.rolling||before.heads[0].id!==origin.id||String(before.heads[0].version)!==String(origin.version))))return null;
+    if(!guard())throw Error('Sessione terminata');
+    return this.upload(folder,ROLLING_NAME,blob,this.rollingProperties(hash,next,origin?.id,origin?.version));
+  }
+  async releaseRollingLock(lock,folder,archive){
+    // Delete only our own empty coordination marker, never archive ZIPs.
+    try{
+      const f=await this.file(lock.id);
+      if(f.id!==lock.id||f.name!=='Quadra-sync-lock'||!f.parents?.includes(folder)||f.appProperties?.quadraWriteLock!==archive||String(f.version)!==String(lock.version)||f.trashed||f.mimeType!=='application/octet-stream'||Number(f.size||0)!==0)return;
+      await this.request('files/'+encodeURIComponent(f.id),{method:'DELETE'});
+    }catch(_){/* A leftover empty marker does not invalidate a verified archive. */}
+  }
+  async updateRolling(folder,head,blob,hash,guard=()=>true){
+    if(!head?.rolling||!isId(head.lockId)||!isId(head.id)||head.lockId===head.id)throw Error('Archivio corrente non valido');
+    const next=await this.nextFileId();
+    if(next===head.id||next===head.lockId)throw Error('ID sincronizzazione duplicato');
+    if(!guard())throw Error('Sessione terminata');
+    let lock;
+    // All writers of the same current generation use exactly the same
+    // pre-generated Drive file ID. Drive rejects a second create with 409.
+    try{
+      lock=await this.json('files?fields='+encodeURIComponent(fields),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:head.lockId,name:'Quadra-sync-lock',parents:[folder],mimeType:'application/octet-stream',appProperties:{quadraWriteLock:head.id}})});
+    }catch(e){if(e.status===409)return null;throw e;}
+    if(lock.id!==head.lockId||!lock.version)throw Error('Blocco scrittura non verificabile');
+    let uploadStarted=false,committed=false;
+    try{
+      const current=await this.file(head.id);
+      const p=current.appProperties||{};
+      if(current.trashed||!current.parents?.includes(folder)||current.name!==ROLLING_NAME||String(current.version)!==String(head.version)||p.quadraProtocol!==ROLLING_PROTOCOL||p.quadraLock!==head.lockId||p.quadraHash!==head.hash)return null;
+      // Detect an old client appending a legacy revision before writing.
+      const graph=await this.graph(folder);
+      if(!graph.rolling||graph.heads[0].id!==head.id||String(graph.heads[0].version)!==String(head.version))return null;
+      if(!guard())throw Error('Sessione terminata');
+      uploadStarted=true;
+      const result=await this.upload(folder,ROLLING_NAME,blob,this.rollingProperties(hash,next,head.origin,head.originVersion),head.id);
+      if(result.appProperties?.quadraHash!==hash||result.appProperties?.quadraLock!==next)throw Error('Aggiornamento Drive non confermato: conserva le copie locali.');
+      committed=true;
+      return result;
+    }finally{
+      // If an upload outcome is ambiguous, do not release the generation
+      // lock: a delayed upload must never race a new writer. Recovery is manual.
+      if(!uploadStarted||committed)await this.releaseRollingLock(lock,folder,head.id);
+    }
   }
   publish(folder,blob,hash,parent,operation,second=null){
     const props={quadraProtocol:PROTOCOL,quadraHash:hash,quadraParent:parent?.id||'',quadraParentVersion:String(parent?.version||'0')};

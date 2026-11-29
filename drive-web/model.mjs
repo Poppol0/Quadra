@@ -1,9 +1,22 @@
 // Immutable Drive revisions. Never overwrite or delete user files.
 export const PROTOCOL='quadra-drive-v3';
+export const ROLLING_PROTOCOL='quadra-drive-rolling-v1';
+export const ROLLING_NAME='Quadra-Archivio.zip';
 export const isId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(id);
 export const isHash=hash=>typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash);
 export function parseGraph(files,folderId){
   if(!isId(folderId)||!Array.isArray(files))throw new Error('Cartella Drive non valida');
+  const rolling=files.filter(f=>f.appProperties?.quadraProtocol===ROLLING_PROTOCOL);
+  if(rolling.length){
+    if(rolling.length!==1)throw Error('Più archivi correnti: verifica le copie prima di sincronizzare.');
+    const f=rolling[0],p=f.appProperties;
+    if(f.name!==ROLLING_NAME||!isId(f.id)||!f.parents?.includes(folderId)||f.trashed||!f.version||!isHash(p.quadraHash)||!isId(p.quadraLock)||p.quadraLock===f.id||typeof p.quadraOrigin!=='string'||(p.quadraOrigin!==''&&!isId(p.quadraOrigin))||!/^\d+$/.test(p.quadraOriginVersion||''))throw Error('Metadati archivio corrente non validi');
+    const history=parseGraph(files.filter(x=>x!==f),folderId);
+    if(history.heads.length&&(history.heads.length!==1||history.heads[0].id!==p.quadraOrigin||String(history.heads[0].version)!==p.quadraOriginVersion))throw Error('Sono comparse revisioni del vecchio formato: chiudi le versioni precedenti e verifica i dati. Nessuna sovrascrittura.');
+    const current={...f,hash:p.quadraHash,rolling:true,lockId:p.quadraLock,origin:p.quadraOrigin,originVersion:p.quadraOriginVersion};
+    history.byId.set(f.id,current);
+    return {byId:history.byId,heads:[current],rolling:true};
+  }
   const byId=new Map(),parents=new Set();
   for(const f of files){
     const p=f.appProperties||{};

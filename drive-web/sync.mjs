@@ -80,13 +80,125 @@ export class ArchiveSync {
     if(!merged)return {status:'multiple'};
     return this.publishMerged(local,merged,heads);
   }
+  async rollingBase(head,record,hash){
+    this.check();
+    await this.store.write('drive-base',{id:head.id,version:String(head.version),hash,snapshot:{state:record.state,documents:record.documents}});
+  }
+  async applyRolling(local,remote,head){
+    await this.stable(local);
+    if(!this.canApply())return {status:'remote-pending'};
+    await this.store.checkpoint();
+    await this.stable(local);
+    if(!this.canApply())return {status:'remote-pending'};
+    await this.store.replace(remote.record,local.revision);
+    await this.rollingBase(head,remote.record,remote.hash);
+    return {status:'synced',pulled:true};
+  }
+  async writeRolling(local,record,graph,merged=false){
+    const head=graph.heads[0],hash=await this.codec.fingerprint(record),blob=await this.pack(record,hash);
+    await this.stable(local);
+    if(!this.canApply())return {status:'remote-pending'};
+    const before=await this.drive.graph(this.settings.data.id);
+    if(!before.rolling||!this.sameHeads(before,[head]))return {status:'remote-pending'};
+    this.check();
+    const uploaded=await this.drive.updateRolling(this.settings.data.id,head,blob,hash,()=>this.guard()&&this.canApply());
+    if(!uploaded)return {status:'write-busy'};
+    const after=await this.drive.graph(this.settings.data.id);
+    if(!after.rolling||!this.sameHeads(after,[uploaded]))return {status:'remote-pending'};
+    const checked=await this.remote(after.heads[0]);
+    if(checked.hash!==hash)throw Error('Archivio corrente non verificabile');
+    if(merged){
+      if((await this.store.current())?.revision!==local.revision)return {status:'local-pending'};
+      const result=await this.applyRolling(local,checked,after.heads[0]);
+      return result.status==='synced'?{...result,merged:true}:result;
+    }
+    await this.rollingBase(after.heads[0],record,hash);
+    return {status:(await this.store.current())?.revision===local.revision?'synced':'local-pending'};
+  }
+  async syncRolling(graph,mode,confirm){
+    const local=await this.store.current(),base=await this.store.read('drive-base'),head=graph.heads[0];
+    if(!local)throw Error('Archivio locale non inizializzato');
+    if(mode==='initialize'||(mode==='recover'&&base))return {status:'choice'};
+    const localHash=await this.codec.fingerprint(local);
+    const remote=await this.remote(head);
+    if(localHash===remote.hash){
+      await this.stable(local);
+      await this.rollingBase(head,remote.record,remote.hash);return {status:'synced'};
+    }
+    const old=base&&graph.byId.get(base.id);
+    const validBase=base&&(base.id===head.id||(old&&!old.rolling&&String(old.version)===String(base.version)&&(!old.hash||old.hash===base.hash)));
+    if(mode==='recover'||(validBase&&localHash===base.hash)){
+      if(mode==='manual'&&!(await confirm('replace',{})))return {status:'choice'};
+      const after=await this.drive.graph(this.settings.data.id);
+      if(!after.rolling||!this.sameHeads(after,[head]))return {status:'remote-pending'};
+      return this.applyRolling(local,remote,head);
+    }
+    if(validBase&&remote.hash===base.hash)return this.writeRolling(local,local,graph);
+    if(validBase&&this.canApply()){
+      let ancestor=base.snapshot;
+      if(!ancestor&&old&&!old.rolling)ancestor=(await this.remote(old)).record;
+      if(ancestor&&await this.codec.fingerprint(ancestor)===base.hash){
+        const combined=await mergeTransactions(ancestor,local,remote.record,this.codec);
+        if(combined)return this.writeRolling(local,combined,graph,true);
+      }
+    }
+    // No last-writer-wins. Preserve local work and the remote copy when
+    // a common verified ancestor is unavailable or edits overlap.
+    if(mode==='auto'||mode==='resume')return {status:'choice'};
+    if(await confirm('rolling-choice',{hasBase:!!validBase})!=='pull')return {status:'choice'};
+    const after=await this.drive.graph(this.settings.data.id);
+    if(!after.rolling||!this.sameHeads(after,[head]))return {status:'remote-pending'};
+    return this.applyRolling(local,remote,head);
+  }
+  async migrateRolling(graph,local,origin){
+    const hash=await this.codec.fingerprint(local),blob=await this.pack(local,hash);
+    await this.stable(local);
+    const before=await this.drive.graph(this.settings.data.id);
+    if(before.rolling||!this.sameHeads(before,graph.heads))return {status:'remote-pending'};
+    if(!this.canApply())return {status:'remote-pending'};
+    this.check();
+    const uploaded=await this.drive.createRolling(this.settings.data.id,blob,hash,origin,()=>this.guard()&&this.canApply());
+    if(!uploaded)return {status:'remote-pending'};
+    const after=await this.drive.graph(this.settings.data.id);
+    if(!after.rolling||!this.sameHeads(after,[uploaded]))return {status:'remote-pending'};
+    const checked=await this.remote(after.heads[0]);
+    if(checked.hash!==hash)throw Error('Migrazione archivio non verificata');
+    await this.rollingBase(after.heads[0],checked.record,hash);
+    return {status:(await this.store.current())?.revision===local.revision?'synced':'local-pending',migrated:true};
+  }
   async sync(mode='manual',confirm=async()=>false){
+    this.check();
+    const graph=await this.drive.graph(this.settings.data.id);
+    if(graph.rolling)return this.syncRolling(graph,mode,confirm);
+    if(typeof this.drive.createRolling!=='function')return this.syncLegacy(mode,confirm);
+    // New archives are created directly in the single-file format.
+    if(!graph.heads.length){
+      const base=await this.store.read('drive-base');
+      if(base||mode==='recover')return {status:'missing'};
+      if(mode!=='initialize'&&(mode==='auto'||mode==='resume'||!(await confirm('new',{}))))return {status:'new'};
+      const local=await this.store.current();if(!local)throw Error('Archivio locale non inizializzato');
+      return this.migrateRolling(graph,local,null);
+    }
+    // Legacy migration must first resolve/verify the old immutable history.
+    const result=await this.syncLegacy(mode,confirm);
+    if(result.status!=='synced')return result;
+    const after=await this.drive.graph(this.settings.data.id);
+    if(after.rolling)return this.syncRolling(after,mode,confirm);
+    const local=await this.store.current(),base=await this.store.read('drive-base'),head=after.heads[0];
+    if(after.heads.length!==1||base?.id!==head.id||String(base.version)!==String(head.version)||base.hash!==await this.codec.fingerprint(local))return {status:'remote-pending'};
+    const verified=await this.remote(head);
+    if(verified.hash!==base.hash)throw Error('Revisione precedente non verificabile');
+    const migrated=await this.migrateRolling(after,local,head);
+    return {...migrated,pulled:result.pulled||false,merged:result.merged||false};
+  }
+  async syncLegacy(mode='manual',confirm=async()=>false){
     this.check();
     const local=await this.store.current();
     if(!local)throw new Error('Archivio locale non inizializzato');
     const base=await this.store.read('drive-base'),localHash=await this.codec.fingerprint(local);
     const graph=await this.drive.graph(this.settings.data.id);
     this.check();
+    if(graph.rolling)return this.syncRolling(graph,mode,confirm);
     if(mode==='initialize'&&(graph.heads.length||base))return {status:'choice'};
     if(mode==='recover'&&(graph.heads.length!==1||base))return {status:graph.heads.length>1?'multiple':graph.heads.length?'choice':'missing'};
     if(graph.heads.length>1)return this.fork(local,localHash,base,graph);
