@@ -1,6 +1,6 @@
 // Account web/PWA presentation only. Keep the standalone offline build unchanged.
 export function adaptAccountUI(app){
-  const replace=(a,b)=>{if(!app.includes(a))throw Error('Interfaccia Quadra non riconosciuta: '+a.slice(0,100));app=app.replace(a,b);};
+  const replace=(a,b)=>{if(!app.includes(a))throw Error('Interfaccia Quadra non riconosciuta: '+a.slice(0,100));app=app.replace(a,()=>b);};
   replace('<span class="status-tag head-desktop">Archivio locale</span>','');
   replace('<button class="icon-btn" data-action="theme" title="Scegli tema">${icon(\'palette\',17)}</button>','');
   replace('${infoStrip()}','');
