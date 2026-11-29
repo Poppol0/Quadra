@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {ArchiveSync} from './sync.mjs';
 import {parseGraph,PROTOCOL} from './model.mjs';
 const h=c=>c.repeat(64),clone=o=>JSON.parse(JSON.stringify(o));
@@ -13,8 +14,8 @@ function fixture({value='a',remote=null,base=null}={}){
   if(remote)add('r1',remote);
   const store={current:async()=>clone(current),read:async k=>meta[k],write:async(k,v)=>{meta[k]=v;},checkpoint:async()=>{copies++;},replace:async(record,rev)=>{if(rev!==current.revision)throw Error('CAS');current={...record,revision:rev+1};}};
   // Deliberately simulate codec output; ZIP format has separate existing tests.
-  const codec={fingerprint:async r=>r.state.hash,backup:async r=>JSON.stringify(r),restore:async blob=>JSON.parse(blob)};
-  const drive={identity:{permissionId:'account'},valid:()=>true,graph:async()=>parseGraph(files,'data'),download:async f=>codec.backup(payloads[f.id]),publish:async(folder,blob,hash,parent)=>{uploads++;const r=await codec.restore(blob);return add('u'+uploads,r.state.hash[0],parent);},backup:async(folder,blob,hash)=>{backups++;const id='b'+backups;payloads[id]=await codec.restore(blob);return {id,version:'1',name:'backup.zip'};}};
+  const codec={fingerprint:async r=>r.state.hash,backup:async r=>new Blob([JSON.stringify(r)]),restore:async blob=>JSON.parse(await blob.text()),sha:async bytes=>createHash('sha256').update(new Uint8Array(bytes)).digest('hex')};
+  const drive={identity:{permissionId:'account'},valid:()=>true,graph:async()=>parseGraph(files,'data'),download:async f=>codec.backup(payloads[f.id]),downloadBackup:async f=>codec.backup(payloads[f.id]),publish:async(folder,blob,hash,parent)=>{uploads++;const r=await codec.restore(blob);return add('u'+uploads,r.state.hash[0],parent);},backup:async(folder,blob,hash)=>{backups++;const id='b'+backups;payloads[id]=await codec.restore(blob);return {id,version:'1',name:'backup.zip'};}};
   const sync=new ArchiveSync({drive,store,codec,settings,uuid:()=> 'uuid',today:()=> '2026-11-29'});
   return {sync,store,codec,drive,add,files,payloads,meta,edit:v=>{current={...current,revision:current.revision+1,state:{hash:h(v)}};},stats:()=>({copies,uploads,backups})};
 }
@@ -31,3 +32,27 @@ test('local edit during download rejects replacement',async()=>{const f=fixture(
 test('daily backup is separate and not duplicated',async()=>{const f=fixture();assert.ok(await f.sync.backup({automatic:true}));assert.equal(await f.sync.backup({automatic:true}),null);assert.equal(f.stats().backups,1);assert.equal(f.stats().uploads,0);});
 test('manual backup can be repeated',async()=>{const f=fixture();await f.sync.backup();await f.sync.backup();assert.equal(f.stats().backups,2);});
 test('logout prevents upload',async()=>{const f=fixture();f.sync.guard=()=>false;await assert.rejects(()=>f.sync.sync(),/terminata/);assert.equal(f.stats().uploads,0);});
+
+test('backup verification retry does not create another file',async()=>{
+  const f=fixture(),original=f.drive.downloadBackup;
+  f.drive.downloadBackup=async()=>{throw Error('Verifica temporaneamente non riuscita');};
+  await assert.rejects(()=>f.sync.backup({automatic:true}),/temporaneamente/);
+  assert.equal(f.stats().backups,1);
+  assert.equal(f.meta['drive-backup-pending:backup'].id,'b1');
+  f.drive.downloadBackup=original;
+  assert.equal((await f.sync.backup({automatic:true})).id,'b1');
+  assert.equal(f.stats().backups,1);
+  assert.equal(f.meta['drive-backup-pending:backup'],null);
+});
+test('backup folder change requires a new backup',async()=>{
+  const f=fixture();await f.sync.backup({automatic:true});
+  f.sync.settings.backup={id:'another'};
+  await f.sync.backup({automatic:true});
+  assert.equal(f.stats().backups,2);
+});
+test('backup content mismatch is never marked verified',async()=>{
+  const f=fixture();f.drive.downloadBackup=async()=>f.codec.backup({state:{hash:h('b')}});
+  await assert.rejects(()=>f.sync.backup(),/non verificabile/);
+  assert.equal(f.meta['drive-backup'],undefined);
+  assert.ok(f.meta['drive-backup-pending:backup']);
+});

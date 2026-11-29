@@ -88,16 +88,29 @@ export class ArchiveSync {
   }
   async backup({automatic=false}={}){
     this.check();
-    const record=await this.store.current(),hash=await this.codec.fingerprint(record);
+    const folder=this.settings.backup.id,key='drive-backup-pending:'+folder;
     const previous=await this.store.read('drive-backup');
-    if(automatic&&previous?.day===this.today())return null;
-    const blob=await this.pack(record,hash);
+    let pending=await this.store.read(key);
+    if(!pending&&automatic&&previous?.day===this.today()&&previous.folder===folder)return null;
+    if(!pending){
+      const record=await this.store.current(),hash=await this.codec.fingerprint(record);
+      const blob=await this.pack(record,hash);
+      const zipHash=await this.codec.sha(await blob.arrayBuffer());
+      this.check();
+      const file=await this.drive.backup(folder,blob,hash);
+      pending={id:file.id,name:file.name,folder,hash,zipHash,size:blob.size,day:this.today()};
+      // Remember the uploaded file before verifying; retry this exact file
+      // instead of uploading a new ZIP on each automatic sync.
+      this.check();await this.store.write(key,pending);
+    }
+    if(pending.folder!==folder)throw Error('Cartella backup cambiata');
     this.check();
-    const file=await this.drive.backup(this.settings.backup.id,blob,hash);
-    const reopened=await this.remote({...file,hash});
-    if(reopened.hash!==hash)throw new Error('Backup Drive non verificabile');
+    const downloaded=await this.drive.downloadBackup(pending,async blob=>this.codec.sha(await blob.arrayBuffer()));
+    const reopened=await this.codec.restore(downloaded,'Quadra.zip');
+    if(await this.codec.fingerprint(reopened)!==pending.hash)throw Error('Archivio del backup Drive non verificabile');
     this.check();
-    await this.store.write('drive-backup',{day:this.today(),hash,id:file.id});
-    return file;
+    await this.store.write('drive-backup',{day:pending.day,hash:pending.hash,id:pending.id,folder});
+    await this.store.write(key,null);
+    return pending;
   }
 }

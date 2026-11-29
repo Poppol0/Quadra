@@ -1,7 +1,7 @@
-import {isId,PROTOCOL,parseGraph} from './model.mjs';
+import {isId,isHash,PROTOCOL,parseGraph} from './model.mjs';
 const API='https://www.googleapis.com/drive/v3/';
 const MAX=200*1024*1024;
-const fields='id,name,mimeType,parents,version,trashed,size,appProperties,capabilities(canAddChildren,canDownload)';
+const fields='id,name,mimeType,parents,version,headRevisionId,sha256Checksum,trashed,size,appProperties,capabilities(canAddChildren,canDownload)';
 const folderMime='application/vnd.google-apps.folder';
 const scope='https://www.googleapis.com/auth/drive.file';
 function loadScript(src,ready){
@@ -104,6 +104,26 @@ export class Drive {
     const after=await this.file(file.id);
     if(String(after.version)!==String(before.version))throw new Error('Archivio modificato durante il download');
     return blob;
+  }
+  // Drive version also changes when only metadata changes. Backups are
+  // independent immutable ZIPs, so verify the exact uploaded bytes and content.
+  async downloadBackup(expected, digest=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('')){
+    if(!isId(expected.id)||!isId(expected.folder)||!isHash(expected.hash)||!isHash(expected.zipHash)||!Number.isSafeInteger(expected.size)||expected.size<1||expected.size>MAX||typeof expected.name!=='string')throw Error('Metadati backup non validi');
+    const check=f=>{
+      if(f.id!==expected.id||f.name!==expected.name||f.trashed||!f.parents?.includes(expected.folder)||f.mimeType!=='application/zip'||Number(f.size)!==expected.size||f.capabilities?.canDownload===false||f.appProperties?.quadraBackup!=='v1'||f.appProperties?.quadraHash!==expected.hash)throw Error('Il backup Drive non corrisponde al file caricato');
+      if(f.sha256Checksum&&f.sha256Checksum.toLowerCase()!==expected.zipHash)throw Error('Contenuto del backup Drive modificato');
+    };
+    for(let attempt=0;attempt<3;attempt++){
+      const before=await this.file(expected.id);check(before);
+      const blob=await (await this.request('files/'+encodeURIComponent(expected.id)+'?alt=media')).blob();
+      if(blob.size!==expected.size||await digest(blob)!==expected.zipHash)throw Error('Contenuto del backup Drive non corrispondente allo ZIP originale');
+      const after=await this.file(expected.id);check(after);
+      // Prefer server checksum or content revision, then fall back to a
+      // stable general file version. Never ignore evidence of changed content.
+      if(before.headRevisionId&&after.headRevisionId&&before.headRevisionId!==after.headRevisionId&&!(before.sha256Checksum&&after.sha256Checksum))throw Error('Revisione del contenuto del backup cambiata');
+      if((before.sha256Checksum&&after.sha256Checksum)||(before.headRevisionId&&before.headRevisionId===after.headRevisionId)||(before.version&&String(before.version)===String(after.version)))return blob;
+    }
+    throw Error('Backup caricato ma verifica non conclusa: metadati Drive in aggiornamento. Riprova senza creare un’altra copia.');
   }
   async upload(folder,name,blob,appProperties={}){
     if(!blob.size||blob.size>MAX)throw new Error('ZIP oltre 200 MB: esporta e gestisci manualmente');
