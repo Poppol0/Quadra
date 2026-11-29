@@ -1,7 +1,7 @@
 {
   "framework": null,
   "installCommand": "npm ci --ignore-scripts --prefix online && npm install --prefix drive-web --no-audit --no-fund",
-  "buildCommand": "node scripts/build_drive_account.mjs",
+  "buildCommand": "node scripts/build_drive_account.mjs --beta",
   "outputDirectory": "dist/web",
   "headers": [
     {
@@ -50,6 +50,32 @@
           "value": "no-cache"
         }
       ]
+    },
+    {
+      "source": "/beta/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        },
+        {
+          "key": "Service-Worker-Allowed",
+          "value": "/beta/"
+        }
+      ]
+    },
+    {
+      "source": "/beta/index.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
     }
   ],
   "git": {
@@ -57,5 +83,12 @@
       "*": false,
       "feat/web-pwa": true
     }
-  }
+  },
+  "redirects": [
+    {
+      "source": "/beta",
+      "destination": "/beta/index.html",
+      "permanent": false
+    }
+  ]
 }

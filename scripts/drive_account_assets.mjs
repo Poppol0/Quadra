@@ -3,7 +3,7 @@ export function required(s,a,b){
   if(!s.includes(a))throw new Error('Adattamento Quadra non riuscito: '+a.slice(0,120));
   return s.replace(a,b);
 }
-export function adaptAccountAssets({html,runtime,app,notifications,manifest},config){
+export function adaptAccountAssets({html,runtime,app,notifications,manifest},config,prefix=''){
   const swap=required;
   const scripts=[...html.matchAll(/<script defer src="([^"]+)"><\/script>/g)].map(m=>m[1]);
   if(scripts.at(-1)!=='/app.js'||!scripts.includes('/browser-runtime.js')||!scripts.includes('/local-target.js'))throw new Error('Ordine script Quadra non valido');
@@ -31,14 +31,27 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   manifest=JSON.parse(manifest);
   // Preserve the installed web app's identity and origin.
   manifest.name='Quadra';manifest.description='Contabilità familiare con archivio personale.';
+  if(prefix){
+    if(prefix!=='/beta')throw new Error('Percorso di collaudo non valido');
+    html=html.replace(/\b(src|href)="\/(?!\/)/g,'$1="'+prefix+'/');
+    runtime=swap(runtime,"network('/initial-state.json')","network('"+prefix+"/initial-state.json')");
+    app=app.replace('href="/"','href="'+prefix+'/index.html"');
+    notifications=swap(notifications,"register('/sw.js',{scope:'/'})","register('"+prefix+"/sw.js',{scope:'"+prefix+"/'})");
+    notifications=notifications.replace("url:'/#recurring'","url:'"+prefix+"/index.html#recurring'");
+    manifest.id=prefix+'/quadra-account';
+    manifest.name='Quadra Beta';manifest.short_name='Quadra Beta';
+    manifest.start_url=prefix+'/index.html#overview';manifest.scope=prefix+'/';
+    manifest.icons=manifest.icons.map(icon=>({...icon,src:prefix+icon.src}));
+  }
   return {html,runtime,app,notifications,manifest:JSON.stringify(manifest,null,2),scripts};
 }
-export function makeWorker(shell,version){
-  return "const CACHE="+JSON.stringify('quadra-account-shell-'+version)+"; const SHELL="+JSON.stringify(shell)+";\n"+
+export function makeWorker(shell,version,prefix=''){
+  if(prefix!==''&&prefix!=='/beta')throw Error('Scope non valido');
+  const family=prefix?'quadra-beta-shell-':'quadra-account-shell-';
+  return "const CACHE="+JSON.stringify(family+version)+"; const SHELL="+JSON.stringify(shell)+"; const PREFIX="+JSON.stringify(prefix)+";\n"+
     "self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(p=>new Request(p,{cache:'reload'}))))));\n"+
-    // No skipWaiting: do not switch assets while an old app is still open.
-    "self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>(k.startsWith('quadra-account-shell-')||k.startsWith('quadra-local-')||k.startsWith('quadra-online-shell-'))&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));\n"+
-    "self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin)return;const p=e.request.mode==='navigate'?'/index.html':u.pathname;if(!SHELL.includes(p))return;e.respondWith(caches.open(CACHE).then(async c=>(await c.match(p))||fetch(e.request)));});\n";
+    "self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("+JSON.stringify(family)+")&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));\n"+
+    "self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin||!u.pathname.startsWith(PREFIX+'/'))return;const p=e.request.mode==='navigate'?PREFIX+'/index.html':u.pathname;if(!SHELL.includes(p))return;e.respondWith(caches.open(CACHE).then(async c=>(await c.match(p))||fetch(e.request)));});\n";
 }
 export function configFromEnv(env){
   const names={apiKey:'QUADRA_FIREBASE_API_KEY',authDomain:'QUADRA_FIREBASE_AUTH_DOMAIN',projectId:'QUADRA_FIREBASE_PROJECT_ID',appId:'QUADRA_FIREBASE_APP_ID'};

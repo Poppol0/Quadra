@@ -32,15 +32,20 @@ jobs:
       - run: npm install --prefix drive-web --no-audit --no-fund
       - run: npm test --prefix drive-web
       - run: node --test scripts/drive_account_assets.test.mjs
-      - run: node scripts/build_drive_account.mjs
+      - run: node scripts/build_drive_account.mjs --beta
       - run: |
           for f in dist/web/*.js; do
             if [ "$f" != "dist/web/account-start.js" ]; then node --check "$f"; fi
           done
-          node --input-type=module --check < dist/web/account-start.js
-          test -s dist/web/manifest.webmanifest
-          test -s dist/web/account.css
-          grep -q 'account-start.js' dist/web/index.html
+          for f in dist/web/beta/*.js; do
+            if [ "$f" != "dist/web/beta/account-start.js" ]; then node --check "$f"; fi
+          done
+          node --input-type=module --check < dist/web/beta/account-start.js
+          test -s dist/web/beta/manifest.webmanifest
+          test -s dist/web/beta/account.css
+          grep -q '/beta/account-start.js' dist/web/beta/index.html
+          ! grep -q 'account-start.js' dist/web/index.html
+          grep -q 'quadra-beta-shell-' dist/web/beta/sw.js
       - uses: actions/upload-artifact@v4
         with:
           name: quadra-drive-build-CI-NOT-FOR-USE

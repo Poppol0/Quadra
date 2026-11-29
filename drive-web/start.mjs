@@ -4,7 +4,7 @@ import {Drive} from './drive.mjs';
 import {ArchiveSync} from './sync.mjs';
 import {validSettings,archiveNamespace,readPreference,savePreference,preferenceKey} from './settings.mjs';
 
-const config=__QUADRA_FIREBASE__,driveConfig=__QUADRA_DRIVE__,scripts=__QUADRA_SCRIPTS__;
+const config=__QUADRA_FIREBASE__,driveConfig=__QUADRA_DRIVE__,scripts=__QUADRA_SCRIPTS__,path=__QUADRA_PATH__;
 const auth=getAuth(initializeApp(config)),root=document.getElementById('app'),drive=new Drive(driveConfig);
 let uid=null,epoch=0,opened=false,loading=false,configuring=false,activeSettings=null,engine=null,store=null;
 let queue=Promise.resolve(),timer=null,interval=null,dirty=false,statusText='Non sincronizzato',activeUser=null;
@@ -13,7 +13,7 @@ const current=(user,stamp)=>auth.currentUser?.uid===user.uid&&epoch===stamp;
 const check=()=>{if(!opened||!activeUser||auth.currentUser?.uid!==activeUser.uid)throw Error('Sessione terminata');};
 const notify=(message,error=false)=>typeof window.toast==='function'?window.toast(message,error):console.info(message);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const baseHTML=(step,title,body)=>'<main class="online-welcome"><section class="welcome-card"><div class="welcome-brand"><img src="/icon-192.png" width="48" height="48" alt=""><span>Quadra<small>I CONTI DI CASA, IN ORDINE.</small></span></div><p class="eyebrow">'+step+'</p><div class="welcome-copy"><h1>'+title+'</h1></div>'+body+'<p class="welcome-error" data-account-message role="status" aria-live="polite"></p></section></main>';
+const baseHTML=(step,title,body)=>'<main class="online-welcome"><section class="welcome-card"><div class="welcome-brand"><img src="'+path+'/icon-192.png" width="48" height="48" alt=""><span>Quadra<small>I CONTI DI CASA, IN ORDINE.</small></span></div><p class="eyebrow">'+step+'</p><div class="welcome-copy"><h1>'+title+'</h1></div>'+body+'<p class="welcome-error" data-account-message role="status" aria-live="polite"></p></section></main>';
 function message(s){const el=root.querySelector('[data-account-message]');if(el)el.textContent=s;}
 function button(name,fn){const el=root.querySelector('[data-'+name+']');if(el)el.onclick=fn;return el;}
 function failure(e){message(errText(e));}
@@ -124,7 +124,7 @@ function resume(user,s){
 }
 function scriptLoad(url){
   return new Promise((resolve,reject)=>{
-    const el=document.createElement('script');el.src=url;
+    const el=document.createElement('script');el.src=path+url;
     el.onload=resolve;el.onerror=()=>reject(Error('Risorsa non disponibile: '+url));document.head.append(el);
   });
 }
@@ -267,7 +267,7 @@ async function accountReady(user){
   const key=preferenceKey(config.projectId,user.uid)+':configure',reconfigure=sessionStorage.getItem(key)==='1';sessionStorage.removeItem(key);
   if(reconfigure||!s)chooseStorage(user,s);else resume(user,s);
 }
-if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js',{scope:'/'}).then(reg=>{
+if('serviceWorker'in navigator)navigator.serviceWorker.register(path+'/sw.js',{scope:path+'/'}).then(reg=>{
   const notice=()=>{if(!reg.waiting)return;let el=document.getElementById('quadra-update-notice');if(!el){el=document.createElement('aside');el.id='quadra-update-notice';el.className='quadra-update-notice';document.body.append(el);}el.textContent='Aggiornamento disponibile. Salva il lavoro, chiudi tutte le finestre di Quadra e riapri l’app.';};
   notice();reg.addEventListener('updatefound',()=>{reg.installing?.addEventListener('statechange',notice);});
   window.addEventListener('focus',()=>void reg.update().catch(()=>{}));
