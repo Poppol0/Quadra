@@ -36,6 +36,7 @@ jobs:
       - run: node --test server/*.test.mjs
       - run: node --test scripts/drive_account_assets.test.mjs
       - run: node scripts/build_drive_account.mjs --beta
+      - run: node --test scripts/drive_account_ui.test.mjs
       - run: |
           for f in dist/web/*.js; do
             if [ "$f" != "dist/web/account-start.js" ]; then node --check "$f"; fi

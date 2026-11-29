@@ -1,4 +1,5 @@
 // Adapt only generated web assets. Desktop and Android offline sources stay unchanged.
+import {adaptAccountUI} from './drive_account_ui.mjs';
 export function required(s,a,b){
   if(!s.includes(a))throw new Error('Adattamento Quadra non riuscito: '+a.slice(0,120));
   return s.replace(a,b);
@@ -26,6 +27,7 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   app=swap(app,'Nessuna sincronizzazione cloud in questa versione.','Se hai collegato Google Drive, la sincronizzazione e i backup usano le cartelle da te scelte.');
   app=app.replace('Dati conservati sul dispositivo.','Archivio personale sul dispositivo e, se collegato, su Drive.');
   app=app.replace('Esporta ZIP</button>','Salva backup</button>');
+  app=adaptAccountUI(app);
   // Per-account notification preferences and deduplication. Theme can remain device-wide.
   notifications=notifications.replace(/localStorage\.getItem\((NOTIFY_KEY|key)\)/g,"localStorage.getItem(window.QuadraAccountNamespace+':'+$1)").replace(/localStorage\.setItem\((NOTIFY_KEY|key),/g,"localStorage.setItem(window.QuadraAccountNamespace+':'+$1,");
   manifest=JSON.parse(manifest);

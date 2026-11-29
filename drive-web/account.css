@@ -7,3 +7,27 @@
 .family-setup-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;padding:10px 0}.family-setup-row .btn{width:auto;min-height:44px}.welcome-actions select{width:100%;min-height:44px;border:1px solid var(--border2);border-radius:10px;padding:9px;background:var(--panel);color:inherit}.welcome-actions button:disabled{opacity:.48;cursor:not-allowed}.welcome-card{overflow-wrap:anywhere}@media(max-width:480px){.family-setup-row{grid-template-columns:minmax(0,1fr)}.family-setup-row .btn{width:100%}}
 
 .resume-secondary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px}.resume-secondary .btn{white-space:normal;min-height:44px;font-size:13px;padding:10px 8px}@media(max-width:340px){.resume-secondary{grid-template-columns:1fr}}
+
+/* Account, locations and connection controls share one card in every theme. */
+.account-settings{min-width:0}
+.account-settings-head{align-items:flex-start;gap:12px;flex-wrap:wrap}
+.account-settings-mode{max-width:100%;white-space:normal}
+.account-settings-identity{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:12px;margin-top:20px}
+.account-settings-identity>div,.account-settings-folder{min-width:0;border:1px solid var(--border);background:var(--panel2);border-radius:14px;padding:14px 16px}
+.account-settings-identity .eyebrow{display:block;margin-bottom:6px}
+.account-settings-email{display:block;overflow-wrap:anywhere;font-size:15px;line-height:1.5}
+.account-settings-identity [data-account-status]{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.account-settings-hint{display:block;font-size:12px;color:var(--sub);margin-top:6px}
+.account-settings-section{border-top:1px solid var(--border);margin-top:22px;padding-top:18px}
+.account-settings-section>h3{font-size:15px;margin-bottom:12px}
+.account-settings-folders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.account-settings-folder h4{font-size:14px;font-weight:650;margin-bottom:5px}
+.account-settings-folder p{font-size:12px;color:var(--sub);line-height:1.5;margin-bottom:10px}
+.account-settings-folder .storage-path{display:block;max-width:100%;padding:8px 10px;background:var(--panel);border:1px solid var(--border);border-radius:9px;overflow-wrap:anywhere;color:var(--text);font-size:12px;line-height:1.5}
+.account-settings-section>.form-hint{margin-top:12px;line-height:1.6;color:var(--sub)}
+.account-settings-actions{display:flex;flex-wrap:wrap;gap:8px}
+.account-settings-actions .btn{max-width:100%;height:auto;min-height:40px;white-space:normal;padding:9px 14px;text-align:center}
+.account-settings-legal{margin:18px 0 0;color:var(--sub);font-size:12px}
+.account-settings-legal a{text-decoration:underline;text-underline-offset:3px}
+@media(max-width:610px){.account-settings-identity,.account-settings-folders{grid-template-columns:1fr}.account-settings-section{margin-top:18px;padding-top:16px}.account-settings-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.account-settings-actions .btn{min-width:0;min-height:44px;padding:10px 8px;font-size:12px}}
+@media(max-width:340px){.account-settings-actions{grid-template-columns:1fr}}
