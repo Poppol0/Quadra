@@ -27,6 +27,9 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   app=swap(app,'Nessuna sincronizzazione cloud in questa versione.','Se hai collegato Google Drive, la sincronizzazione e i backup usano le cartelle da te scelte.');
   app=app.replace('Dati conservati sul dispositivo.','Archivio personale sul dispositivo e, se collegato, su Drive.');
   app=app.replace('Esporta ZIP</button>','Salva backup</button>');
+  // A selected family profile is a default payer, not a permission or an audit identity.
+  app=swap(app,"owner:familyMembers()[0]?.name||'Famiglia'","owner:(familyMembers().find(m=>m.id===window.QuadraActiveMemberId)||familyMembers()[0])?.name||'Famiglia'");
+  app=swap(app,"a.owner===familyMembers()[0]?.name","a.owner===(familyMembers().find(m=>m.id===window.QuadraActiveMemberId)||familyMembers()[0])?.name");
   app=adaptAccountUI(app);
   // Per-account notification preferences and deduplication. Theme can remain device-wide.
   notifications=notifications.replace(/localStorage\.getItem\((NOTIFY_KEY|key)\)/g,"localStorage.getItem(window.QuadraAccountNamespace+':'+$1)").replace(/localStorage\.setItem\((NOTIFY_KEY|key),/g,"localStorage.setItem(window.QuadraAccountNamespace+':'+$1,");

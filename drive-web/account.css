@@ -37,3 +37,17 @@ button[aria-busy="true"]::before{content:"";display:inline-block;flex:none;width
 @keyframes quadra-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){button[aria-busy="true"]::before{animation:none;border-right-color:currentColor;border-bottom-color:transparent}}
 [data-discovery]{min-height:1.3em;font-size:13px;overflow-wrap:anywhere}
+
+/* Four-step setup, keyboard-accessible options, and compact responsive progress. */
+.setup-progress{height:5px;border-radius:20px;background:var(--border2);overflow:hidden;margin:22px 0 15px}
+.setup-progress>span{display:block;height:100%;background:var(--accent);border-radius:20px}
+.setup-progress-1{width:25%}.setup-progress-2{width:50%}.setup-progress-3{width:75%}.setup-progress-4{width:100%}
+.setup-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.storage-options{display:grid;gap:12px;border:0;padding:0;margin:6px 0;min-width:0}
+.welcome-actions .storage-option{display:flex;align-items:center;gap:12px;padding:14px;border:1px solid var(--border2);border-radius:12px;background:var(--panel);cursor:pointer}
+.welcome-actions .storage-option:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.welcome-actions .storage-option:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
+.welcome-actions .storage-option input[type=radio]{appearance:auto;width:20px;min-height:20px;height:20px;flex:0 0 20px;accent-color:var(--accent);padding:0;margin:0}
+.storage-option span{display:grid;gap:5px;min-width:0}.storage-option small{font-weight:400;color:var(--sub);line-height:1.45}
+.welcome-actions .storage-unavailable{opacity:.55;cursor:not-allowed}
+.welcome-actions [data-discovery],.welcome-actions [data-drive-identity],.welcome-actions [data-local-summary]{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
