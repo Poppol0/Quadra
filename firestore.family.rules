@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function verified() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+    function familyPath(f) { return /databases/$(database)/documents/quadraFamilies/$(f); }
+    function memberPath(f,u) { return /databases/$(database)/documents/quadraFamilies/$(f)/members/$(u); }
+    function invitePath(f,i) { return /databases/$(database)/documents/quadraFamilies/$(f)/invites/$(i); }
+    function indexPath(u,f) { return /databases/$(database)/documents/quadraFamilyIndex/$(u)/families/$(f); }
+    function owner(f) {
+      return verified() && request.auth.uid == f && exists(familyPath(f))
+        && get(familyPath(f)).data.ownerUid == f;
+    }
+    function member(f) {
+      return verified() && exists(memberPath(f,request.auth.uid))
+        && get(memberPath(f,request.auth.uid)).data.email == request.auth.token.email.lower();
+    }
+    function fields(d,keys) { return d.keys().hasAll(keys) && d.keys().hasOnly(keys); }
+    function validCode(i) { return i.matches('^[a-f0-9]{32}$'); }
+    function validEmail(e) {
+      return e is string && e.size() <= 254 && e == e.lower() && e.matches('^[^ @]+@[^ @]+[.][^ @]+$');
+    }
+    function validFolder(id) { return id is string && id.matches('^[A-Za-z0-9_-]{1,200}$'); }
+    function pending(d) {
+      return verified() && d.email == request.auth.token.email.lower()
+        && d.role == 'editor' && d.acceptedBy == null && d.acceptedAt == null
+        && d.expiresAt > request.time;
+    }
+    function acceptedMember(f,u,i) {
+      let m = getAfter(memberPath(f,u)).data;
+      return m.uid == u && m.email == request.auth.token.email.lower()
+        && m.inviteId == i && m.role == 'editor' && m.joinedAt == request.time;
+    }
+    function validMember(f,u,d) {
+      let before = get(invitePath(f,d.inviteId)).data;
+      let after = getAfter(invitePath(f,d.inviteId)).data;
+      let idx = getAfter(indexPath(u,f)).data;
+      return pending(before) && after.acceptedBy == u && after.acceptedAt == request.time
+        && idx.familyId == f && idx.joinedAt == request.time
+        && d.uid == u && d.email == request.auth.token.email.lower()
+        && d.role == 'editor' && d.joinedAt == request.time;
+    }
+    match /quadraFamilies/{f} {
+      // Only a private directory. No financial records or Drive tokens are stored here.
+      allow get: if verified() && (request.auth.uid == f || member(f));
+      allow list: if false;
+      allow create: if verified() && request.auth.uid == f
+        && fields(request.resource.data,['ownerUid','label','dataFolderId','backupFolderId','createdAt','mode'])
+        && request.resource.data.ownerUid == f
+        && request.resource.data.label is string && request.resource.data.label.size() >= 1 && request.resource.data.label.size() <= 80
+        && validFolder(request.resource.data.dataFolderId) && validFolder(request.resource.data.backupFolderId)
+        && request.resource.data.dataFolderId != request.resource.data.backupFolderId
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.mode == 'directory-beta';
+      allow update, delete: if false;
+
+      match /invites/{i} {
+        allow get: if owner(f) || (validCode(i) && pending(resource.data));
+        allow list: if owner(f);
+        allow create: if owner(f) && validCode(i)
+          && fields(request.resource.data,['email','role','createdAt','expiresAt','acceptedBy','acceptedAt'])
+          && validEmail(request.resource.data.email) && request.resource.data.email != request.auth.token.email.lower()
+          && request.resource.data.role == 'editor'
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt > request.time
+          && request.resource.data.expiresAt <= request.time + duration.value(8,'d')
+          && request.resource.data.acceptedBy == null && request.resource.data.acceptedAt == null;
+        allow update: if validCode(i) && pending(resource.data) && request.auth.uid != f
+          && !exists(memberPath(f,request.auth.uid))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['acceptedBy','acceptedAt'])
+          && request.resource.data.acceptedBy == request.auth.uid && request.resource.data.acceptedAt == request.time
+          && acceptedMember(f,request.auth.uid,i);
+        allow delete: if owner(f) && resource.data.acceptedBy == null;
+      }
+
+      match /members/{u} {
+        allow get: if owner(f) || (verified() && request.auth.uid == u);
+        allow list: if owner(f);
+        allow create: if verified() && request.auth.uid == u && u != f && exists(familyPath(f))
+          && fields(request.resource.data,['uid','email','role','inviteId','joinedAt'])
+          && validCode(request.resource.data.inviteId) && validMember(f,u,request.resource.data);
+        allow update: if false;
+        allow delete: if (owner(f) || (verified() && request.auth.uid == u))
+          && !existsAfter(indexPath(u,f));
+      }
+    }
+    match /quadraFamilyIndex/{u}/families/{f} {
+      allow get, list: if verified() && request.auth.uid == u;
+      allow create: if verified() && request.auth.uid == u && u != f
+        && fields(request.resource.data,['familyId','joinedAt'])
+        && request.resource.data.familyId == f && request.resource.data.joinedAt == request.time
+        && !exists(memberPath(f,u))
+        && getAfter(memberPath(f,u)).data.uid == u
+        && getAfter(memberPath(f,u)).data.joinedAt == request.time
+        && getAfter(memberPath(f,u)).data.email == request.auth.token.email.lower();
+      allow update: if false;
+      allow delete: if (owner(f) || (verified() && request.auth.uid == u))
+        && !existsAfter(memberPath(f,u));
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
