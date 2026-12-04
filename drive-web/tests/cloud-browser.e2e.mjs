@@ -76,23 +76,44 @@ async function session(email){
  return page;
 }
 const current=page=>page.evaluate(()=>window.QuadraBrowser.current());
+// Poll the resolved boolean explicitly. An async predicate passed to
+// waitForFunction can resolve the wait on a truthy Promise before the
+// IndexedDB reads have returned true.
 async function waitSynced(page,condition){
- await page.waitForFunction(async condition=>{
-   if(!window.QuadraBrowser||!window.QuadraOnlineReload)return false;
-   const c=await window.QuadraBrowser.current();
-   const b=await window.QuadraBrowser.access('readonly',(s,done)=>{s.get('cloud-base').onsuccess=e=>done(e.target.result);});
-   if(!c||!b)return false;
-   const selected=s=>s.transactions.find(t=>t.id===condition.id);
-   if(condition.initial)return b.state.accounts_initialized===true&&c.state.accounts_initialized===true;
-   if(condition.missing)return !selected(c.state)&&!selected(b.state);
-   return selected(c.state)?.amount_cents===condition.cents&&selected(b.state)?.amount_cents===condition.cents;
- },condition,{timeout:45000});
+ const deadline=Date.now()+45000;
+ let last=null;
+ do{
+   last=await page.evaluate(async condition=>{
+     if(!window.QuadraBrowser||!window.QuadraOnlineReload)return {ready:false,reason:'runtime not loaded'};
+     const [c,b]=await window.QuadraBrowser.access('readonly',(s,done)=>{
+       const values=new Array(2);let pending=2;
+       ['current','cloud-base'].forEach((key,i)=>{
+         s.get(key).onsuccess=e=>{values[i]=e.target.result;if(--pending===0)done(values);};
+       });
+     });
+     const status=document.querySelector('[data-account-status]')?.textContent||document.querySelector('[data-account-message]')?.textContent||'';
+     if(!c||!b)return {ready:false,reason:'missing local record or cloud baseline',status};
+     const selected=s=>s.transactions.find(t=>t.id===condition.id);
+     const local=selected(c.state),remote=selected(b.state);
+     const ready=condition.initial?b.state.accounts_initialized===true&&c.state.accounts_initialized===true:
+       condition.missing?!local&&!remote:
+       !!local&&!!remote&&local.amount_cents===condition.cents&&remote.amount_cents===condition.cents;
+     return {ready,localRevision:c.revision,cloudRevision:b.revision,localAmount:local?.amount_cents??null,cloudAmount:remote?.amount_cents??null,localCount:c.state.transactions.length,cloudCount:b.state.transactions.length,status};
+   },condition);
+   if(last.ready===true)return last;
+   await new Promise(resolve=>setTimeout(resolve,200));
+ }while(Date.now()<deadline);
+ assert.fail('Synchronization did not reach expected state: '+JSON.stringify({condition,last}));
 }
 async function setAmount(page,id,cents){
  const result=await page.evaluate(async({id,cents})=>{
    const state=await window.QuadraBrowser.load();
    if(cents===null)state.transactions=state.transactions.filter(t=>t.id!==id);
-   else state.transactions.find(t=>t.id===id).amount_cents=cents;
+   else {
+     const tx=state.transactions.find(t=>t.id===id);
+     if(!tx)throw Error('Movement missing from local archive after synchronization: '+id);
+     tx.amount_cents=cents;
+   }
    const res=await fetch('/api/state',{method:'PUT',body:JSON.stringify(state)});
    return {ok:res.ok,message:(await res.json()).error};
  },{id,cents});
