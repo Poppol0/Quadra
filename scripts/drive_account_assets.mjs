@@ -33,6 +33,8 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   app=swap(app,"owner:familyMembers()[0]?.name||'Famiglia'","owner:(familyMembers().find(m=>m.id===window.QuadraActiveMemberId)||familyMembers()[0])?.name||'Famiglia'");
   app=swap(app,"a.owner===familyMembers()[0]?.name","a.owner===(familyMembers().find(m=>m.id===window.QuadraActiveMemberId)||familyMembers()[0])?.name");
   app=adaptAccountUI(app);
+  // Late UI events and hash changes must not redraw a closed or revoked account.
+  app=swap(app,'function render(){','function render(){\n if(window.QuadraAccountGuard?.()!==true)return;');
   // Per-account notification preferences and deduplication. Theme can remain device-wide.
   notifications=notifications.replace(/localStorage\.getItem\((NOTIFY_KEY|key)\)/g,"localStorage.getItem(window.QuadraAccountNamespace+':'+$1)").replace(/localStorage\.setItem\((NOTIFY_KEY|key),/g,"localStorage.setItem(window.QuadraAccountNamespace+':'+$1,");
   manifest=JSON.parse(manifest);

@@ -92,3 +92,20 @@ test('incremental archive handles metadata-only revisions and rejects inconsiste
  assert.equal(delta.state.version,6);
  await assert.rejects(()=>a.read({...delta,commitId:'invalid'}),/Base cloud incoerente/);
 });
+
+test('membership listener detects revocation without changing archive revision', {timeout:20000}, async()=>{
+ const {o,a}=await seed(),m=db('member'),recipient=service(m,'member');
+ await recipient.accept(await service(o,'owner').invite('member@example.test','profile'));
+ const head=(await a.head()).revision;
+ let stop;
+ const revoked=new Promise((resolve,reject)=>{
+   stop=recipient.watchMembership('owner','profile',resolve,reject);
+ });
+ try{
+   await service(o,'owner').revoke('member');
+   const err=await revoked;
+   assert.equal(err.code,'permission-denied');
+   assert.equal((await a.head()).revision,head);
+   await assertFails(getDoc(child(m,'heads','current')));
+ }finally{stop?.();}
+});

@@ -537,7 +537,7 @@ function sync(mode='manual'){
       }
       if(result.status==='local-pending')schedule();
       return result;
-    }catch(e){if(activeSettings?.mode==='cloud'&&e?.code==='permission-denied'){fatal(e);return {status:'error'};}setStatus('Dati locali conservati. '+errText(e));if(['startup','initialize','recover'].includes(mode))throw e;return {status:'error'};}finally{syncBusy=false;refreshIndicators();}
+    }catch(e){if(activeSettings?.mode==='cloud'&&e?.code==='permission-denied'){if(window.QuadraAccountGuard?.()===true)fatal(e);return {status:'error'};}setStatus('Dati locali conservati. '+errText(e));if(['startup','initialize','recover'].includes(mode))throw e;return {status:'error'};}finally{syncBusy=false;refreshIndicators();}
   });
 }
 // A committed mutation requests a sync; never periodically poll Drive.
@@ -755,14 +755,27 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
     await scriptLoad('/app.js');
     if(s.mode==='cloud'){
       let seen=(await store.read('cloud-base'))?.revision||0;
-      cloudUnwatch=engine.archive.watch(revision=>{if(revision!==seen){seen=revision;schedule();}},error=>{if(error?.code==='permission-denied')fatal(error);else setStatus('Ascolto cloud non disponibile. '+errText(error));});
+      const onCloudError=error=>{
+        if(!current(user,stamp))return;
+        if(error?.code==='permission-denied')fatal(error);
+        else setStatus('Ascolto cloud non disponibile. '+errText(error));
+      };
+      const stopHead=engine.archive.watch(revision=>{if(revision!==seen){seen=revision;schedule();}},onCloudError);
+      cloudUnwatch=stopHead;
+      if(cloudSession.role==='editor'){
+        const stopMember=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp))
+          .watchMembership(s.spaceId,cloudSession.profileId,onCloudError,onCloudError);
+        cloudUnwatch=()=>{stopHead();stopMember();};
+      }
       if(familyAdded)schedule();
     }else if(folderEngine)void flushFolder();
     else if(engine&&s.auto){if(familyAdded)schedule();else requestAuto();}
   }catch(e){fatal(e);}
 }
 function fatal(e){
-  clearTimeout(timer);clearInterval(interval);cloudUnwatch?.();cloudUnwatch=null;statusObserver.disconnect();drive.clear();epoch++;opened=false;
+  // Invalidate the account guard before touching the DOM, so in-flight work cannot reopen the archive.
+  epoch++;opened=false;dirty=false;clearTimeout(timer);timer=null;clearInterval(interval);cloudUnwatch?.();cloudUnwatch=null;statusObserver.disconnect();drive.clear();
+  document.querySelectorAll('.modal-backdrop').forEach(el=>el.remove());
   root.innerHTML=baseHTML('QUADRA','Impossibile aprire l’archivio','<p>Le copie esistenti sono conservate. Riprova senza cancellare i dati del browser.</p><div class="welcome-actions"><button class="btn primary" data-retry>Riprova</button><button class="btn" data-logout>Esci</button></div>');
   failure(e);button('retry',()=>location.reload());button('logout',async()=>{await logout();location.reload();});
 }

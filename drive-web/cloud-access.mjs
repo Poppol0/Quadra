@@ -1,4 +1,4 @@
-import {collection,doc,getDocFromServer,getDocsFromServer,runTransaction,writeBatch,serverTimestamp,Timestamp} from 'firebase/firestore';
+import {collection,doc,getDocFromServer,getDocsFromServer,runTransaction,writeBatch,serverTimestamp,Timestamp,onSnapshot} from 'firebase/firestore';
 import {familyId,normalizeInviteEmail,inviteCode,parseInviteCode,newInviteToken} from './family-access-model.mjs';
 const space=(db,f)=>doc(db,'quadraCloudSpaces',familyId(f));
 const child=(db,f,c,id)=>doc(collection(space(db,f),c),id);
@@ -8,6 +8,21 @@ export function cloudAccess(db,user,guard=()=>true){
   function check(){if(!guard()||!user?.emailVerified||!user.email)throw Error('Sessione non valida o email non verificata.');return familyId(user.uid);}
   const email=()=>normalizeInviteEmail(user.email);
   return {
+    // Listen to the authorization document itself. Revoking a member does
+    // not modify the accounting head, so a head listener alone is insufficient.
+    // The existing rules allow a verified user to read their own member doc,
+    // including the server-confirmed absence of a deleted doc.
+    watchMembership(family,profileId,onRevoked,onError){
+      const uid=check(),f=familyId(family);
+      if(f===uid||!profileOK(profileId))throw Error('Profilo collaboratore non valido.');
+      return onSnapshot(child(db,f,'members',uid),{includeMetadataChanges:true},snap=>{
+        if(!guard()||snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+        const m=snap.data();
+        if(!snap.exists()||m.uid!==uid||m.role!=='editor'||m.email!==email()||m.profileId!==profileId){
+          onRevoked(Object.assign(Error('Accesso allo spazio familiare revocato.'),{code:'permission-denied'}));
+        }
+      },error=>{if(guard())onError(error);});
+    },
     async read(){
       const uid=check(),[own,joined]=await Promise.all([getDocFromServer(space(db,uid)),getDocsFromServer(collection(db,'quadraCloudIndex',uid,'spaces'))]);
       check();const spaces=[];

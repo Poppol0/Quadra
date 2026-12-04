@@ -172,15 +172,27 @@ try{
  await waitSynced(owner,{id:tx.id,missing:true});
  await waitSynced(member,{id:tx.id,missing:true});
  console.log('PASS: deletion reaches both browsers');
+ // A collaborator must be blocked even while an edit is open and without
+ // manually syncing or changing any accounting records after revocation.
+ await member.locator('.desktop-add[data-action=add-tx]').click();
+ await member.locator('#record-form').waitFor({state:'visible'});
  await owner.locator('[data-account-family-access]').click();
  await owner.getByRole('button',{name:'Revoca accesso',exact:true}).click();
  await owner.getByRole('button',{name:'Conferma',exact:true}).click();
  await owner.locator('[data-cloud-members]').getByText('Nessuno',{exact:true}).waitFor();
  await owner.locator('[data-cloud-close]').click();
- const sync=member.locator('[data-account-drive]');
- if(await sync.isVisible())await sync.click().catch(()=>{});
- await member.getByRole('heading',{name:'Impossibile aprire l’archivio'}).waitFor();
- console.log('PASS: revoked member cannot continue to use cloud archive');
+ const blocked=member.getByRole('heading',{name:'Impossibile aprire l’archivio'});
+ await blocked.waitFor();
+ assert.equal(await member.locator('#record-form').count(),0,'Revocation closes active edit modal');
+ assert.equal(await member.evaluate(()=>window.QuadraAccountGuard()),false);
+ assert.equal(await member.evaluate(async()=> (await fetch('/api/state')).status),401,'Revoked account cannot use the app local API');
+ await member.evaluate(()=>{location.hash='settings';});
+ await blocked.waitFor();
+ assert.equal(await member.locator('.desktop-add[data-action=add-tx]').count(),0,'Navigation cannot restore the revoked interface');
+ await member.reload();
+ await blocked.waitFor();
+ assert.equal(await member.locator('.desktop-add[data-action=add-tx]').count(),0,'Revoked account cannot reopen its cached archive');
+ console.log('PASS: passive revocation, local API lock and blocked reopen');
  console.log('Cloud browser end-to-end test passed in local emulators.');
 }catch(e){
  for(const [name,page] of [['owner',owner],['member',member]])if(page){
