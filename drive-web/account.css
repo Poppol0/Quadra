@@ -51,3 +51,42 @@ button[aria-busy="true"]::before{content:"";display:inline-block;flex:none;width
 .storage-option span{display:grid;gap:5px;min-width:0}.storage-option small{font-weight:400;color:var(--sub);line-height:1.45}
 .welcome-actions .storage-unavailable{opacity:.55;cursor:not-allowed}
 .welcome-actions [data-discovery],.welcome-actions [data-drive-identity],.welcome-actions [data-local-summary]{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+
+/* Family invitations: scoped spacing and theme-aware sections. */
+.cloud-members-modal{width:min(600px,100%);box-sizing:border-box;display:grid;gap:22px;padding:26px;min-width:0;overscroll-behavior:contain}
+.cloud-members-modal [hidden]{display:none!important}
+.cloud-members-modal h2,.cloud-members-modal h3,.cloud-members-modal p{margin:0}
+.cloud-members-header{display:grid;gap:9px}
+.cloud-members-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.cloud-members-heading h2{font-size:23px;line-height:1.25}
+.cloud-members-tag{font-size:11px;font-weight:650;line-height:1.4;border:1px solid var(--border2);padding:3px 8px;border-radius:20px;color:var(--sub)}
+.cloud-members-header p,.cloud-members-hint,.cloud-members-code small{font-size:13px;line-height:1.55;color:var(--sub)}
+.cloud-members-section{display:grid;gap:11px;min-width:0;border-top:1px solid var(--border);padding-top:18px}
+.cloud-members-section h3{font-size:15px;line-height:1.4}
+.cloud-members-create{gap:14px}
+.cloud-members-modal .cloud-members-form{display:grid;gap:15px;margin:0}
+.cloud-members-form .btn{min-height:44px;width:100%}
+.cloud-members-modal .cloud-members-result{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.cloud-members-result:empty,.cloud-members-copy-status:empty{display:none}
+.cloud-members-code{min-width:0;border:1px solid var(--border2);border-radius:14px;background:var(--panel2);padding:13px;display:grid;gap:10px}
+.cloud-members-code label{font-size:12px;font-weight:650}
+.cloud-members-code-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.cloud-members-code-row input{min-width:0;width:100%;min-height:44px;box-sizing:border-box;border:1px solid var(--border2);border-radius:10px;padding:9px 10px;background:var(--panel);color:var(--text);font:inherit;font-size:12px}
+.cloud-members-code-row .btn{min-height:44px;white-space:nowrap}
+.cloud-members-copy-status{font-size:12px;line-height:1.5}
+.cloud-members-list{display:grid;gap:8px;min-width:0}
+.cloud-members-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;min-width:0;border:1px solid var(--border);border-radius:12px;background:var(--panel2);padding:12px}
+.cloud-members-row p{flex:1 1 175px;min-width:0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.cloud-members-row .btn{min-height:40px;white-space:normal;flex:0 0 auto;max-width:100%}
+.cloud-members-empty{padding:10px 12px;color:var(--sub);font-size:13px;border:1px dashed var(--border2);border-radius:10px}
+.cloud-members-footer{display:flex;justify-content:flex-end;border-top:1px solid var(--border);padding-top:16px}
+.cloud-members-footer .btn{min-height:44px;min-width:106px}
+@media(max-width:480px){
+ .cloud-members-modal{padding:18px;gap:18px;border-radius:20px}
+ .cloud-members-heading h2{font-size:20px}
+ .cloud-members-section{padding-top:15px}
+ .cloud-members-code-row{grid-template-columns:minmax(0,1fr)}
+ .cloud-members-code-row .btn,.cloud-members-footer .btn{width:100%}
+ .cloud-members-row{align-items:flex-start}
+ .cloud-members-row .btn{min-height:44px}
+}

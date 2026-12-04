@@ -572,17 +572,54 @@ async function cloudMembersDialog(user){
   const stamp=epoch,api=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp));
   const {members,invites}=await api.list(),record=await store.current();
   const overlay=document.createElement('div');overlay.className='modal-backdrop';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label','Accessi familiari');
-  const box=document.createElement('div');box.className='modal';
-  box.innerHTML='<h2>Accessi familiari (Beta)</h2><p>Invita un account con email verificata e associalo a un componente esistente. Condividi il codice soltanto con il destinatario.</p><form class="welcome-actions"><label>Email del destinatario<input type="email" name="email" required></label><label>Componente<select name="profile" required><option value="">Seleziona</option>'+activeMembers(record.state).map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join('')+'</select></label><button class="btn primary" type="submit">Genera invito</button></form><p data-cloud-invite-result role="status"></p><input data-cloud-invite-code readonly hidden aria-label="Codice invito"><h3>Collaboratori</h3><div data-cloud-members></div><h3>Inviti</h3><div data-cloud-invites></div><button class="btn" type="button" data-cloud-close>Chiudi</button>';
+  const box=document.createElement('div');box.className='modal cloud-members-modal';
+  box.innerHTML=`
+    <header class="cloud-members-header">
+      <div class="cloud-members-heading"><h2>Accessi familiari</h2><span class="cloud-members-tag">Beta</span></div>
+      <p>Invita una persona con email verificata e associala a un componente della famiglia.</p>
+    </header>
+    <section class="cloud-members-section cloud-members-create">
+      <h3>Nuovo invito</h3>
+      <form class="welcome-actions cloud-members-form">
+        <label>Email del destinatario<input type="email" name="email" autocomplete="off" placeholder="nome@esempio.it" required></label>
+        <label>Componente<select name="profile" required><option value="">Seleziona</option>${activeMembers(record.state).map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join('')}</select></label>
+        <button class="btn primary" type="submit">Genera invito</button>
+      </form>
+      <p class="cloud-members-result" data-cloud-invite-result role="status" aria-live="polite"></p>
+      <div class="cloud-members-code" data-cloud-code-panel hidden>
+        <label for="cloud-invite-code">Codice di invito</label>
+        <div class="cloud-members-code-row">
+          <input id="cloud-invite-code" data-cloud-invite-code readonly hidden aria-label="Codice invito" spellcheck="false" autocomplete="off">
+          <button class="btn" type="button" data-cloud-copy>Copia codice</button>
+        </div>
+        <small>Condividi il codice soltanto con il destinatario. Valido per 7 giorni.</small>
+        <p data-cloud-copy-status class="cloud-members-copy-status" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+    <section class="cloud-members-section">
+      <h3>Collaboratori</h3><p class="cloud-members-hint">Persone che possono accedere all’archivio.</p>
+      <div class="cloud-members-list" data-cloud-members></div>
+    </section>
+    <section class="cloud-members-section">
+      <h3>Inviti in attesa</h3><p class="cloud-members-hint">Inviti non ancora accettati.</p>
+      <div class="cloud-members-list" data-cloud-invites></div>
+    </section>
+    <footer class="cloud-members-footer"><button class="btn" type="button" data-cloud-close>Chiudi</button></footer>`;
+
   overlay.append(box);document.body.append(overlay);
   const close=()=>overlay.remove(),form=box.querySelector('form'),result=box.querySelector('[data-cloud-invite-result]'),code=box.querySelector('[data-cloud-invite-code]');
+  const codePanel=box.querySelector('[data-cloud-code-panel]'),copyStatus=box.querySelector('[data-cloud-copy-status]');
+  box.querySelector('[data-cloud-copy]').onclick=async()=>{
+    try{if(!navigator.clipboard?.writeText)throw Error('Clipboard non disponibile');await navigator.clipboard.writeText(code.value);copyStatus.textContent='Codice copiato.';}
+    catch(e){code.focus();code.select();copyStatus.textContent='Copia manualmente il codice selezionato.';}
+  };
   let busy=false;
   async function run(fn){if(busy)return;busy=true;try{await fn();}catch(e){result.textContent=errText(e);}finally{busy=false;}}
   const list=(items,node,render,action,label)=>{
-    node.replaceChildren();if(!items.length){node.textContent='Nessuno';return;}
+    node.replaceChildren();if(!items.length){const empty=document.createElement('p');empty.className='cloud-members-empty';empty.textContent='Nessuno';node.append(empty);return;}
     for(const item of items){
-      const row=document.createElement('div'),p=document.createElement('p');p.textContent=render(item);row.append(p);
-      if(action){const b=document.createElement('button');b.type='button';b.className='btn ghost';b.textContent=label;b.onclick=()=>void run(async()=>{if(await ask(label+'?','L’operazione modifica soltanto gli accessi allo spazio cloud.',[['Annulla',false],['Conferma',true]])){await action(item);await refresh();}});row.append(b);}node.append(row);
+      const row=document.createElement('div'),p=document.createElement('p');row.className='cloud-members-row';p.textContent=render(item);row.append(p);
+      if(action){const b=document.createElement('button');b.type='button';b.className='btn ghost sm';b.textContent=label;b.onclick=()=>void run(async()=>{if(await ask(label+'?','L’operazione modifica soltanto gli accessi allo spazio cloud.',[['Annulla',false],['Conferma',true]])){await action(item);await refresh();}});row.append(b);}node.append(row);
     }
   };
   function render(m,i){
@@ -590,7 +627,7 @@ async function cloudMembersDialog(user){
     list(i.filter(x=>x.acceptedBy===null),box.querySelector('[data-cloud-invites]'),x=>x.email,x=>api.cancel(x.id),'Annulla invito');
   }
   async function refresh(){const r=await api.list();if(overlay.isConnected)render(r.members,r.invites);}
-  form.onsubmit=e=>{e.preventDefault();void run(async()=>{const token=await api.invite(form.elements.email.value,form.elements.profile.value);code.value=token;code.hidden=false;code.select();result.textContent='Invito creato, valido 7 giorni. Copia il codice e invialo al destinatario.';await refresh();});};
+  form.onsubmit=e=>{e.preventDefault();void run(async()=>{const token=await api.invite(form.elements.email.value,form.elements.profile.value);code.value=token;code.hidden=false;codePanel.hidden=false;copyStatus.textContent='';result.textContent='Invito creato correttamente.';await refresh();});};
   box.querySelector('[data-cloud-close]').onclick=close;render(members,invites);
 }
 function installControls(user,s){

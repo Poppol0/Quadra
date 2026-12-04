@@ -142,6 +142,12 @@ try{
  await form.locator('button[type=submit]').click();
  await owner.locator('[data-cloud-invite-code]').waitFor({state:'visible'});
  const invite=await owner.locator('[data-cloud-invite-code]').inputValue();
+ // The invitation dialog remains readable at phone width, including a long code.
+ await owner.setViewportSize({width:390,height:844});
+ const familyDialog=owner.locator('.cloud-members-modal');
+ await familyDialog.locator('[data-cloud-copy]').waitFor({state:'visible'});
+ assert.equal(await familyDialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'No horizontal overflow in family dialog');
+ await owner.setViewportSize({width:1440,height:1000});
  assert.match(invite,/^[A-Za-z0-9_-]+\.[a-f0-9]{32}$/);
  await owner.locator('[data-cloud-close]').click();
  member=await session(memberEmail);
