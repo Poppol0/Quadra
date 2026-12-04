@@ -1,0 +1,67 @@
+import {after,before,beforeEach,test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
+import {doc,getDoc,getDocs,collection,setDoc,updateDoc,deleteDoc,writeBatch,serverTimestamp} from 'firebase/firestore';
+import {cloudAccess} from '../cloud-access.mjs';
+import {CloudArchive} from '../cloud-archive.mjs';
+import {SECTIONS} from '../cloud-model.mjs';
+const projectId='demo-quadra-family';let env;
+const user=(uid,verified=true)=>({uid,email:uid+'@example.test',emailVerified:verified});
+const db=(uid,verified=true)=>env.authenticatedContext(uid,{email:user(uid).email,email_verified:verified}).firestore();
+const root=d=>doc(d,'quadraCloudSpaces','owner');
+const child=(d,c,k)=>doc(collection(root(d),c),k);
+const record=(id,amount_cents=100)=>({id,amount_cents});
+const state=(rows=[])=>({format:'quadra-family-v1',version:5,...Object.fromEntries(SECTIONS.map(k=>[k,k==='transactions'?rows:k==='members'?[{id:'profile',name:'Persona',active:true}]:[]]))});
+const service=(d,u)=>cloudAccess(d,user(u));
+const archive=(d,u)=>new CloudArchive({db:d,user:user(u),space:'owner'});
+async function seed(){
+ const o=db('owner'),a=archive(o,'owner'),s=state([record('a')]);
+ await service(o,'owner').create('Famiglia test');await a.commit(0,null,s);return {o,a,s};
+}
+before(async()=>{if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Use emulator only');env=await initializeTestEnvironment({projectId,firestore:{rules:readFileSync(new URL('../../firestore.family.rules',import.meta.url),'utf8')}});});
+beforeEach(async()=>env.clearFirestore());
+after(async()=>env?.cleanup());
+test('owner can initialize; outsider and unverified user cannot read cloud',async()=>{
+ const {o,a,s}=await seed();assert.equal((await a.read()).revision,1);
+ for(const d of [db('outsider'),db('owner',false),env.unauthenticatedContext().firestore()]){
+   await assertFails(getDoc(root(d)));await assertFails(getDocs(collection(root(d),'records')));
+ }
+ await assertFails(setDoc(child(o,'records','transactions~bad'),{collection:'transactions',id:'bad',json:'{}',updatedBy:'owner',revision:2}));
+ await assertFails(updateDoc(child(o,'heads','current'),{revision:2}));
+ await assertFails(setDoc(doc(o,'unrelated','x'),{value:1}));
+ assert.equal((await a.read()).state.transactions[0].id,s.transactions[0].id);
+});
+test('invite is bound to an existing profile and verified recipient; revoked access is denied',async()=>{
+ const {o,a,s}=await seed(),m=db('member'),recipient=service(m,'member');
+ await assert.rejects(()=>service(o,'owner').invite('member@example.test','missing'));
+ const code=await service(o,'owner').invite('member@example.test','profile');
+ await assert.rejects(()=>service(db('outsider'),'outsider').accept(code));
+ await recipient.accept(code);assert.equal((await recipient.read())[0].profileId,'profile');
+ const ca=archive(m,'member'),base=await ca.read();
+ const next=state([...s.transactions,record('b')]);await ca.commit(base.revision,base.state,next);
+ assert.deepEqual((await a.read()).state.transactions.map(x=>x.id),['a','b']);
+ const audits=await getDocs(collection(root(o),'audit'));assert.equal(audits.size,2);
+ const audit=audits.docs.find(x=>x.data().revision===2);assert.equal(audit.data().actorUid,'member');
+ await assertFails(updateDoc(audit.ref,{actorUid:'owner'}));await assertFails(deleteDoc(audit.ref));
+ const member=child(m,'members','member');await assertFails(updateDoc(member,{profileId:'other'}));
+ await assert.rejects(()=>ca.commit(2,next,{...next,members:[{id:'profile',name:'Altro'}]}));
+ await service(o,'owner').revoke('member');await assertFails(getDoc(child(m,'heads','current')));
+ await assertFails(getDocs(collection(root(m),'records')));
+ await assert.rejects(()=>ca.commit(2,next,state([record('x')])));await assert.rejects(()=>recipient.accept(code));
+});
+test('stale concurrent writer cannot overwrite newer records; deletion is audited',async()=>{
+ const {o,a,s}=await seed(),second=archive(db('owner'),'owner');
+ const before=await second.read();const next=state([record('a',200),record('b')]);
+ await a.commit(1,s,next);await assert.rejects(()=>second.commit(before.revision,before.state,state([record('a',300)])),/Conflitto/);
+ await a.commit(2,next,state([record('b')]));
+ const end=await a.read();assert.equal(end.revision,3);assert.deepEqual(end.state.transactions.map(x=>x.id),['b']);
+ const audits=await getDocs(collection(root(o),'audit'));assert.deepEqual(audits.docs.find(x=>x.data().revision===3).data().removes,['transactions~a']);
+});
+test('collaborator cannot change anagrafica or forge audit actor',async()=>{
+ const {o}=await seed(),m=db('member');await service(m,'member').accept(await service(o,'owner').invite('member@example.test','profile'));
+ const commit='a'.repeat(32),b=writeBatch(m);
+ b.set(child(m,'audit',commit),{revision:2,actorUid:'owner',at:serverTimestamp(),puts:[],removes:[]});
+ b.update(child(m,'heads','current'),{revision:2,commitId:commit,updatedBy:'owner',updatedAt:serverTimestamp()});
+ await assertFails(b.commit());
+});

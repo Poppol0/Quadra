@@ -100,6 +100,143 @@ service cloud.firestore {
       allow delete: if (owner(f) || (verified() && request.auth.uid == u))
         && !existsAfter(memberPath(f,u));
     }
+
+    function cloudPath(f) { return /databases/$(database)/documents/quadraCloudSpaces/$(f); }
+    function cloudMemberPath(f,u) { return /databases/$(database)/documents/quadraCloudSpaces/$(f)/members/$(u); }
+    function cloudInvitePath(f,i) { return /databases/$(database)/documents/quadraCloudSpaces/$(f)/invites/$(i); }
+    function cloudIndexPath(u,f) { return /databases/$(database)/documents/quadraCloudIndex/$(u)/spaces/$(f); }
+    function cloudHeadPath(f) { return /databases/$(database)/documents/quadraCloudSpaces/$(f)/heads/current; }
+    function cloudAuditPath(f,c) { return /databases/$(database)/documents/quadraCloudSpaces/$(f)/audit/$(c); }
+    function cloudRecordPath(f,k) { return /databases/$(database)/documents/quadraCloudSpaces/$(f)/records/$(k); }
+    function cloudOwner(f) { return verified() && request.auth.uid == f && exists(cloudPath(f)); }
+    function cloudMember(f) {
+      return verified() && exists(cloudMemberPath(f,request.auth.uid))
+        && get(cloudMemberPath(f,request.auth.uid)).data.email == request.auth.token.email.lower();
+    }
+    function cloudAccess(f) { return cloudOwner(f) || cloudMember(f); }
+    function validProfile(p) { return p is string && p.matches('^[A-Za-z0-9_-]{1,120}$'); }
+    function cloudPending(d) {
+      return pending(d) && validProfile(d.profileId);
+    }
+    function profileExists(f,p) { return validProfile(p) && exists(cloudRecordPath(f,'members~'+p)); }
+    function cloudAcceptance(f,u,d) {
+      let inv = get(cloudInvitePath(f,d.inviteId)).data;
+      let accepted = getAfter(cloudInvitePath(f,d.inviteId)).data;
+      let idx = getAfter(cloudIndexPath(u,f)).data;
+      return cloudPending(inv) && d.profileId == inv.profileId && profileExists(f,d.profileId)
+        && accepted.acceptedBy == u && accepted.acceptedAt == request.time
+        && idx.spaceId == f && idx.joinedAt == request.time
+        && d.uid == u && d.email == request.auth.token.email.lower()
+        && d.role == 'editor' && d.joinedAt == request.time;
+    }
+    function cloudHeadValid(d) {
+      return fields(d,['revision','meta','commitId','updatedBy','updatedAt'])
+        && d.revision is int && d.revision > 0 && d.revision <= 9007199254740991
+        && d.meta is string && d.meta.size() <= 30000
+        && validCode(d.commitId) && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+    }
+    function cloudRevision(f) { return exists(cloudHeadPath(f)) ? get(cloudHeadPath(f)).data.revision : 0; }
+    function cloudCommitValid(f,d) {
+      let a = getAfter(cloudAuditPath(f,d.commitId)).data;
+      return cloudHeadValid(d) && d.revision == cloudRevision(f)+1
+        && !exists(cloudAuditPath(f,d.commitId))
+        && a.revision == d.revision && a.actorUid == request.auth.uid && a.at == request.time;
+    }
+    function cloudWriteFor(f,k,deleting) {
+      let head = getAfter(cloudHeadPath(f)).data;
+      let a = getAfter(cloudAuditPath(f,head.commitId)).data;
+      return cloudAccess(f) && head.revision == cloudRevision(f)+1
+        && head.updatedBy == request.auth.uid && head.updatedAt == request.time
+        && !exists(cloudAuditPath(f,head.commitId))
+        && a.actorUid == request.auth.uid && a.revision == head.revision && a.at == request.time
+        && (deleting ? a.removes.hasAny([k]) : a.puts.hasAny([k]));
+    }
+    function cloudRecordValid(k,d) {
+      return fields(d,['collection','id','json','updatedBy','revision'])
+        && d.collection in ['transactions','recurring','payment_plans','budgets','goals','categories','accounts','statements','import_rules','members']
+        && validProfile(d.id) && k == d.collection+'~'+d.id
+        && d.json is string && d.json.size() <= 30000
+        && d.updatedBy == request.auth.uid;
+    }
+    match /quadraCloudSpaces/{f} {
+      allow get: if verified() && (request.auth.uid == f || cloudMember(f));
+      allow list: if false;
+      allow create: if verified() && request.auth.uid == f
+        && fields(request.resource.data,['ownerUid','label','mode','createdAt'])
+        && request.resource.data.ownerUid == f
+        && request.resource.data.label is string && request.resource.data.label.size() >= 1 && request.resource.data.label.size() <= 80
+        && request.resource.data.mode == 'cloud-beta' && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+      match /invites/{i} {
+        allow get: if cloudOwner(f) || (validCode(i) && cloudPending(resource.data));
+        allow list: if cloudOwner(f);
+        allow create: if cloudOwner(f) && validCode(i)
+          && fields(request.resource.data,['email','role','profileId','createdAt','expiresAt','acceptedBy','acceptedAt'])
+          && validEmail(request.resource.data.email) && request.resource.data.email != request.auth.token.email.lower()
+          && request.resource.data.role == 'editor' && profileExists(f,request.resource.data.profileId)
+          && request.resource.data.createdAt == request.time && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt > request.time && request.resource.data.expiresAt <= request.time + duration.value(8,'d')
+          && request.resource.data.acceptedBy == null && request.resource.data.acceptedAt == null;
+        allow update: if validCode(i) && cloudPending(resource.data) && request.auth.uid != f
+          && !exists(cloudMemberPath(f,request.auth.uid))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['acceptedBy','acceptedAt'])
+          && request.resource.data.acceptedBy == request.auth.uid && request.resource.data.acceptedAt == request.time
+          && getAfter(cloudMemberPath(f,request.auth.uid)).data.inviteId == i
+          && getAfter(cloudMemberPath(f,request.auth.uid)).data.profileId == resource.data.profileId
+          && getAfter(cloudMemberPath(f,request.auth.uid)).data.joinedAt == request.time;
+        allow delete: if cloudOwner(f) && resource.data.acceptedBy == null;
+      }
+      match /members/{u} {
+        allow get: if cloudOwner(f) || (verified() && request.auth.uid == u);
+        allow list: if cloudOwner(f);
+        allow create: if verified() && request.auth.uid == u && u != f && exists(cloudPath(f))
+          && fields(request.resource.data,['uid','email','role','profileId','inviteId','joinedAt'])
+          && validCode(request.resource.data.inviteId) && cloudAcceptance(f,u,request.resource.data);
+        allow update: if false;
+        allow delete: if (cloudOwner(f) || (verified() && request.auth.uid == u))
+          && !existsAfter(cloudIndexPath(u,f));
+      }
+      match /heads/{h} {
+        allow get: if h == 'current' && cloudAccess(f);
+        allow list, delete: if false;
+        allow create: if h == 'current' && cloudOwner(f) && cloudCommitValid(f,request.resource.data);
+        allow update: if h == 'current' && cloudAccess(f) && cloudCommitValid(f,request.resource.data);
+      }
+      match /records/{k} {
+        allow get, list: if cloudAccess(f);
+        allow create, update: if cloudWriteFor(f,k,false) && cloudRecordValid(k,request.resource.data)
+          && request.resource.data.revision == getAfter(cloudHeadPath(f)).data.revision
+          && (request.resource.data.collection != 'members' || cloudOwner(f));
+        allow delete: if cloudWriteFor(f,k,true) && (resource.data.collection != 'members' || cloudOwner(f));
+      }
+      match /audit/{c} {
+        allow get, list: if cloudAccess(f);
+        allow create: if cloudAccess(f) && validCode(c)
+          && fields(request.resource.data,['revision','actorUid','at','puts','removes'])
+          && request.resource.data.revision == cloudRevision(f)+1
+          && request.resource.data.actorUid == request.auth.uid && request.resource.data.at == request.time
+          && request.resource.data.puts is list && request.resource.data.removes is list
+          && request.resource.data.puts.size()+request.resource.data.removes.size() <= 350
+          && getAfter(cloudHeadPath(f)).data.commitId == c
+          && getAfter(cloudHeadPath(f)).data.revision == request.resource.data.revision
+          && getAfter(cloudHeadPath(f)).data.updatedAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+    match /quadraCloudIndex/{u}/spaces/{f} {
+      allow get, list: if verified() && request.auth.uid == u;
+      allow create: if verified() && request.auth.uid == u && u != f
+        && fields(request.resource.data,['spaceId','joinedAt'])
+        && request.resource.data.spaceId == f && request.resource.data.joinedAt == request.time
+        && !exists(cloudMemberPath(f,u))
+        && getAfter(cloudMemberPath(f,u)).data.uid == u
+        && getAfter(cloudMemberPath(f,u)).data.email == request.auth.token.email.lower()
+        && getAfter(cloudMemberPath(f,u)).data.joinedAt == request.time;
+      allow update: if false;
+      allow delete: if (cloudOwner(f) || (verified() && request.auth.uid == u))
+        && !existsAfter(cloudMemberPath(f,u));
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

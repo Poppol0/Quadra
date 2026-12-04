@@ -192,6 +192,18 @@
     for (const key of ['transactions','members','accounts','categories','recurring','payment_plans','budgets','statements']) summary[key] = state[key].length;
     return { state, documents: docs, summary };
   }
+  // XLSX dates are numeric serials, not locale-dependent display strings.
+  // Normalizing the underlying date preserves day/month order and the workbook epoch.
+  function excelImportCell(cell, displayed, date1904) {
+    if (cell?.t === 'n' && typeof cell.z === 'string' && XLSX.SSF.is_date(cell.z)) {
+      if (!Number.isFinite(cell.v)) return '';
+      const d = XLSX.SSF.parse_date_code(Math.floor(cell.v), { date1904 });
+      if (!d) return '';
+      const iso = String(d.y).padStart(4,'0') + '-' + String(d.m).padStart(2,'0') + '-' + String(d.d).padStart(2,'0');
+      return dateOK(iso) ? iso : '';
+    }
+    return String(displayed);
+  }
   async function parseImport(blob, filename, chosen) {
     if (!blob.size || blob.size > 12 * MB) throw new Error('File vuoto o oltre 12 MB');
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -203,11 +215,19 @@
       try { input = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
       catch { input = new TextDecoder('windows-1252').decode(bytes); }
     }
-    const book = XLSX.read(input, { type: xlsx ? 'array' : 'string', raw: !xlsx, cellDates: false, sheetRows: 12001 });
+    const book = XLSX.read(input, { type: xlsx ? 'array' : 'string', raw: !xlsx, cellDates: false, cellNF: xlsx, sheetRows: 12001 });
     const sheet = chosen || book.SheetNames[0];
     if (!book.Sheets[sheet]) throw new Error('Foglio non trovato');
-    const grid = XLSX.utils.sheet_to_json(book.Sheets[sheet], { header: 1, raw: false, defval: '', blankrows: true });
-    const rows = grid.slice(0,12000).map((cells,i) => ({ source_row: i+1, cells: cells.slice(0,55).map(String) })).filter(row => row.cells.some(x => x.trim()));
+    const worksheet = book.Sheets[sheet];
+    const range = worksheet['!ref'] ? XLSX.utils.decode_range(worksheet['!ref']) : { s:{r:0,c:0} };
+    const date1904 = book.Workbook?.WBProps?.date1904 === true;
+    const grid = XLSX.utils.sheet_to_json(worksheet, { header: 1, raw: false, defval: '', blankrows: true });
+    const rows = grid.slice(0,12000).map((cells,i) => ({
+      source_row: range.s.r+i+1,
+      cells: cells.slice(0,55).map((displayed,j) => xlsx
+        ? excelImportCell(worksheet[XLSX.utils.encode_cell({r:range.s.r+i,c:range.s.c+j})], displayed, date1904)
+        : String(displayed))
+    })).filter(row => row.cells.some(x => x.trim()));
     return { file_type: xlsx ? 'xlsx' : 'csv', sheet, sheets: book.SheetNames, rows, truncated: grid.length > 12000 };
   }
   window.QuadraData = { validate, migrateLegacy, documents, mime, backup, restore, parseImport, sha, fingerprint };
