@@ -41,7 +41,7 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   app=swap(app,"a.owner===familyMembers()[0]?.name","a.owner===(familyMembers().find(m=>m.id===window.QuadraActiveMemberId)||familyMembers()[0])?.name");
   app=adaptAccountUI(app);
   // Cloud files are retrieved only on an explicit click, never as background thumbnails.
-  app=swap(app,"a.mime_type.startsWith('image/')?`<img loading=\\\"lazy\\\" src=\\\"\u0024{href}\\\" alt=\\\"Anteprima di \u0024{esc(a.name)}\\\">`","a.mime_type.startsWith('image/')&&!window.QuadraCloudPilot?`<img loading=\\\"lazy\\\" src=\\\"\u0024{href}\\\" alt=\\\"Anteprima di \u0024{esc(a.name)}\\\">`");
+  app=swap(app,"a.mime_type.startsWith('image/')?`<img loading=","a.mime_type.startsWith('image/')&&!window.QuadraCloudPilot?`<img loading=");
   // Late UI events and hash changes must not redraw a closed or revoked account.
   app=swap(app,'function render(){','function render(){\n if(window.QuadraAccountGuard?.()!==true)return;');
   // Per-account notification preferences and deduplication. Theme can remain device-wide.
