@@ -3,6 +3,10 @@ import {getFirestore} from 'firebase/firestore';
 import {cloudAccess} from './cloud-access.mjs';
 import {CloudArchive} from './cloud-archive.mjs';
 import {CloudSync} from './cloud-sync.mjs';
+import {CloudBackupCoordinator} from './cloud-backup-coordinator.mjs';
+import {CloudBackupDrive} from './cloud-backup-drive.mjs';
+import {CloudBackup} from './cloud-backup.mjs';
+import {backupDay} from './cloud-backup-model.mjs';
 import {splitCloud,diffCloud} from './cloud-model.mjs';
 import {getAuth,setPersistence,browserLocalPersistence,browserSessionPersistence,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,sendEmailVerification,sendPasswordResetEmail,reload,signOut} from 'firebase/auth';
 import {Drive} from './drive.mjs';
@@ -24,6 +28,9 @@ const auth=getAuth(firebaseApp),root=document.getElementById('app'),drive=new Dr
 // Cloud pilot is only exposed by the isolated Beta build.
 const cloudPilot=path==='/beta';
 let cloudSession=null,cloudUnwatch=null;
+const backupDrive=new Drive(driveConfig);
+let cloudBackupConfig=null,cloudBackupCoordinator=null,cloudBackupPromise=null,cloudBackupLastDay=null,cloudBackupAttemptDay=null;
+let cloudBackupView={status:'Configura una cartella privata per il backup.',folderName:'',quota:''};
 let uid=null,epoch=0,opened=false,loading=false,configuring=false,activeSettings=null,engine=null,store=null,folderEngine=null;
 let queue=Promise.resolve(),timer=null,interval=null,dirty=false,syncBusy=false,autoQueued=false,statusText='Non sincronizzato',activeUser=null;
 const errText=authError;
@@ -34,7 +41,7 @@ const rememberDevice=()=>localStorage.getItem(rememberKey)!=='0';
 let renewal=null,renewAfter=0,longConnected=false,longEnabled=false,activeProfile=null;
 const callbackResult=new URL(location.href).searchParams.get('drive');
 if(callbackResult){const u=new URL(location.href);u.searchParams.delete('drive');history.replaceState(null,'',u.href);}
-async function logout(){if(auth.currentUser)writeDraft(localStorage,config.projectId,auth.currentUser.uid,null);sessionStorage.removeItem(setupKey);drive.clear();clearDriveSessions(sessionStorage);localStorage.setItem('quadra-drive-logout-v1','1');await longDrive.forget();await signOut(auth);}
+async function logout(){if(auth.currentUser)writeDraft(localStorage,config.projectId,auth.currentUser.uid,null);sessionStorage.removeItem(setupKey);drive.clear();backupDrive.clear();clearDriveSessions(sessionStorage);localStorage.setItem('quadra-drive-logout-v1','1');await longDrive.forget();await signOut(auth);}
 async function setRemember(remember){localStorage.setItem(rememberKey,remember?'1':'0');await setPersistence(auth,remember?browserLocalPersistence:browserSessionPersistence);if(!remember)await longDrive.forget();}
 const current=(user,stamp)=>auth.currentUser?.uid===user.uid&&epoch===stamp;
 const check=()=>{if(!opened||!activeUser||auth.currentUser?.uid!==activeUser.uid)throw Error('Sessione terminata');};
@@ -505,6 +512,7 @@ function confirmation(kind){
 const statuses={'write-busy':'Un altro dispositivo sta aggiornando Drive, oppure un precedente invio non è concluso. Le modifiche locali sono conservate. Riprova Sincronizza.',synced:'Sincronizzato',multiple:'Conflitto: più revisioni su Drive. Nessuna copia è stata eliminata. Esporta i dati e verifica le revisioni.',missing:'Archivio o revisione non più visibile. Nessun dato sovrascritto.',choice:'Copie diverse: premi Sincronizza per scegliere esplicitamente.',new:'Archivio Drive non inizializzato: premi Sincronizza per confermare.', 'remote-pending':'Aggiornamento in attesa: chiudi eventuali finestre di modifica o premi Sincronizza.', 'local-pending':'Modifiche locali in attesa di invio.'};
 const driveConnected=()=>!!(activeSettings?.mode==='drive'&&drive.valid()&&drive.identity?.permissionId===activeSettings.account);
 function refreshIndicators(){
+  for(const [selector,value] of [['[data-cloud-backup-status]',cloudBackupView.status],['[data-cloud-backup-folder]',cloudBackupView.folderName||'Drive privato da configurare'],['[data-cloud-backup-quota]',cloudBackupView.quota]])for(const n of document.querySelectorAll(selector))if(n.textContent!==value)n.textContent=value;
   for(const n of document.querySelectorAll('[data-account-status]'))if(n.textContent!==statusText)n.textContent=statusText;
   for(const n of document.querySelectorAll('[data-account-drive],[data-account-sync]')){
     if(n.getAttribute('aria-busy')!==String(syncBusy))n.setAttribute('aria-busy',String(syncBusy));
@@ -535,6 +543,7 @@ function sync(mode='manual'){
       if(!isCloud&&result.status==='synced'&&activeSettings.auto&&!['startup','resume','initialize','recover'].includes(mode)){
         try{await engine.backup({automatic:true});}catch(e){setStatus('Dati sincronizzati; backup non riuscito: '+errText(e));}
       }
+      if(isCloud&&result.status==='synced')void automaticCloudBackup();
       if(result.status==='local-pending')schedule();
       return result;
     }catch(e){if(activeSettings?.mode==='cloud'&&e?.code==='permission-denied'){if(window.QuadraAccountGuard?.()===true)fatal(e);return {status:'error'};}setStatus('Dati locali conservati. '+errText(e));if(['startup','initialize','recover'].includes(mode))throw e;return {status:'error'};}finally{syncBusy=false;refreshIndicators();}
@@ -630,16 +639,113 @@ async function cloudMembersDialog(user){
   form.onsubmit=e=>{e.preventDefault();void run(async()=>{const token=await api.invite(form.elements.email.value,form.elements.profile.value);code.value=token;code.hidden=false;codePanel.hidden=false;copyStatus.textContent='';result.textContent='Invito creato correttamente.';await refresh();});};
   box.querySelector('[data-cloud-close]').onclick=close;render(members,invites);
 }
+function backupOwner(){return opened&&activeSettings?.mode==='cloud'&&cloudSession?.role==='owner'&&window.QuadraAccountGuard?.()===true;}
+function backupStatus(message){cloudBackupView.status=message;refreshIndicators();}
+function backupQuota(quota){
+  if(!quota)return;
+  const fmt=n=>(n/1e9).toLocaleString('it-IT',{maximumFractionDigits:2});
+  cloudBackupView.quota=(quota.level==='critical'?'Attenzione: quota quasi esaurita. ':quota.level==='warning'?'Attenzione: oltre l’80% della quota. ':'')+'Spazio Google complessivo: '+fmt(quota.usage)+' / '+fmt(quota.limit)+' GB ('+Math.round(quota.percent)+'%). Il cestino occupa spazio fino allo svuotamento.';
+  refreshIndicators();
+}
+function backupNamespace(){return window.QuadraAccountNamespace+':cloud-backup';}
+function backupConnected(){return backupOwner()&&cloudBackupConfig&&backupDrive.valid()&&backupDrive.identity?.permissionId===cloudBackupConfig.account;}
+async function loadCloudBackup(user,s,stamp){
+  if(s.mode!=='cloud'||cloudSession?.role!=='owner'||!current(user,stamp))return;
+  cloudBackupCoordinator=new CloudBackupCoordinator({db:getFirestore(firebaseApp),user,space:s.spaceId,guard:()=>current(user,stamp)});
+  // Backup authorization is independent from accounting synchronization.
+  try{
+    cloudBackupConfig=await cloudBackupCoordinator.read();
+    if(!current(user,stamp))return;
+    if(cloudBackupConfig){
+      cloudBackupView.folderName=cloudBackupConfig.folderName;
+      cloudBackupLastDay=(await store.read('cloud-backup-verified:'+cloudBackupConfig.folderId))?.day||null;
+      backupDrive.onClear=()=>removeDriveSession(sessionStorage,backupNamespace());
+      const saved=readDriveSession(sessionStorage,backupNamespace(),cloudBackupConfig.account);
+      if(saved&&await backupDrive.restore(saved,cloudBackupConfig,()=>current(user,stamp))){
+        backupStatus('Drive collegato. Ultimo backup verificato: '+(cloudBackupLastDay||'nessuno')+'.');
+        void automaticCloudBackup();
+      }else backupStatus('Ricollega Google Drive per i backup. Ultimo backup verificato su questo dispositivo: '+(cloudBackupLastDay||'nessuno')+'.');
+    }else backupStatus('Seleziona o crea una cartella privata per i backup JSON.');
+  }catch(e){if(current(user,stamp))backupStatus(e.code==='permission-denied'?'Backup non ancora abilitato: aggiorna le regole Firestore.':errText(e));}
+  if(current(user,stamp)&&navigator.onLine)void backupDrive.prepareToken().catch(()=>{});
+}
+async function connectCloudBackup(user,s){
+  if(!backupOwner())throw Error('Solo il proprietario può configurare il backup.');
+  const stamp=epoch,guard=()=>current(user,stamp)&&backupOwner();
+  const coordinator=cloudBackupCoordinator||new CloudBackupCoordinator({db:getFirestore(firebaseApp),user,space:s.spaceId,guard});
+  cloudBackupCoordinator=coordinator;
+  // Preload GIS; request the OAuth popup directly from a user click.
+  if(!backupDrive.tokenReady){await backupDrive.prepareToken();backupStatus('Premi nuovamente Configura / collega Drive per autorizzare.');return;}
+  const identity=await backupDrive.authorize({settings:cloudBackupConfig,guard});
+  const driveFiles=new CloudBackupDrive(backupDrive,guard);
+  cloudBackupConfig=await coordinator.read();
+  if(!guard())throw Error('Sessione terminata.');
+  if(cloudBackupConfig){
+    if(identity.permissionId!==cloudBackupConfig.account){backupDrive.clear();throw Error('Ricollega l’account Drive associato alla famiglia.');}
+    await driveFiles.privateFolder(cloudBackupConfig.folderId);
+  }else{
+    const choice=await ask('Cartella privata dei backup','I backup contengono i dati finanziari. Crea una nuova cartella privata o seleziona una cartella di tua proprietà, non condivisa e dedicata esclusivamente ai backup di questa famiglia.',[['Annulla',null],['Crea cartella privata','create'],['Scegli cartella','pick']]);
+    if(!choice||!guard())return;
+    let folder;
+    if(choice==='create')folder=await backupDrive.createFolder('Quadra - Backup cloud');
+    else{await backupDrive.prepare();folder=await backupDrive.pick('folder');}
+    if(!folder||!guard())return;
+    const verified=await driveFiles.privateFolder(folder.id);
+    cloudBackupConfig=await coordinator.configure({account:identity.permissionId,folderId:verified.id,folderName:verified.name});
+  }
+  if(!guard())return;
+  cloudBackupView.folderName=cloudBackupConfig.folderName;
+  backupDrive.onClear=()=>removeDriveSession(sessionStorage,backupNamespace());
+  saveDriveSession(sessionStorage,backupNamespace(),cloudBackupConfig.account,{account:cloudBackupConfig.account,token:backupDrive.token,expires:backupDrive.expires});
+  cloudBackupLastDay=(await store.read('cloud-backup-verified:'+cloudBackupConfig.folderId))?.day||null;
+  cloudBackupAttemptDay=null;
+  backupStatus('Drive privato collegato.');
+  try{backupQuota(await driveFiles.quota());}catch(_){}
+  void automaticCloudBackup();
+}
+async function runCloudBackup(automatic){
+  if(!backupConnected())throw Error('Collega il Drive privato del proprietario nelle Impostazioni.');
+  if(cloudBackupPromise){if(automatic)return cloudBackupPromise;await cloudBackupPromise.catch(()=>{});}
+  if(!backupConnected())throw Error('Ricollega Google Drive.');
+  const stamp=epoch,user=activeUser,guard=()=>current(user,stamp)&&backupOwner();
+  const config=cloudBackupConfig,archive=engine.archive,localStore=store;
+  const day=backupDay();
+  if(automatic&&cloudBackupLastDay===day)return null;
+  const service=new CloudBackup({drive:new CloudBackupDrive(backupDrive,guard),coordinator:cloudBackupCoordinator,settings:config,space:activeSettings.spaceId,guard,validate:window.QuadraData.validate,snapshot:async()=>{
+    const snapshot=await archive.read(await localStore.read('cloud-base'));
+    if(!snapshot)throw Error('Archivio cloud non inizializzato.');
+    return snapshot;
+  }});
+  backupStatus('Backup JSON dei dati sincronizzati in corso…');
+  const promise=(async()=>{
+    const result=await service.run({automatic});
+    if(!guard())throw Error('Sessione terminata.');
+    if(automatic){await localStore.write('cloud-backup-verified:'+config.folderId,{day:result.day,id:result.id,revision:result.revision});cloudBackupLastDay=result.day;}
+    backupQuota(result.quota);
+    backupStatus('Backup verificato: '+result.name+(result.warning?' · '+result.warning:'')+'.');
+    return result;
+  })();
+  cloudBackupPromise=promise;
+  try{return await promise;}
+  finally{if(cloudBackupPromise===promise)cloudBackupPromise=null;}
+}
+async function automaticCloudBackup(){
+  if(!backupOwner()||!cloudBackupConfig)return;
+  if(!backupConnected()){if(backupDrive.token)backupStatus('Autorizzazione Drive scaduta: ricollega per il backup giornaliero.');return;}
+  const day=backupDay();if(cloudBackupLastDay===day||cloudBackupAttemptDay===day||cloudBackupPromise)return;
+  cloudBackupAttemptDay=day;
+  try{await runCloudBackup(true);}catch(e){if(backupOwner())backupStatus('Backup giornaliero non completato: '+errText(e)+' Ricollega Drive o esegui il backup manuale.');}
+}
 function installControls(user,s){
   window.QuadraDrive={startup:async()=>{},controls:()=>['drive','cloud'].includes(s.mode)?'<button type="button" class="btn sm" data-account-drive>Sincronizza</button>':''};
-  window.QuadraLocalFolder={...window.QuadraLocalFolder,persist:async()=>{schedule();},controls:()=>renderAccountPanel(user,s,statusText,activeProfile,cloudSession)};
+  window.QuadraLocalFolder={...window.QuadraLocalFolder,persist:async()=>{schedule();},controls:()=>renderAccountPanel(user,s,statusText,activeProfile,cloudSession,cloudBackupView)};
   window.QuadraAccountStorage=()=>({data_dir:s.mode==='cloud'?'Firestore / spazio familiare Beta':s.mode==='drive'?'Google Drive / '+s.data.name+' (copia locale su questo dispositivo)':s.mode==='folder'?s.dataName+' (copia locale nel browser)':'Archivio privato del browser',backup_dir:s.mode==='drive'?'Google Drive / '+s.backup.name:s.mode==='folder'?s.backupName:'Download sul dispositivo',directory_picker_available:false,data_dir_locked:true});
   window.QuadraDriveBackup=s.mode==='drive'?()=>serial(async()=>{check();const file=await engine.backup();setStatus('Backup Drive verificato: '+file.name);return file.name;}):s.mode==='folder'?()=>serial(async()=>{check();const name=await folderEngine.snapshot('backup');setStatus('Backup verificato: '+name);return name;}):null;
   statusObserver.observe(root,{childList:true,subtree:true});
   let handling=false;
   document.addEventListener('click',async e=>{
     const el=e.target.closest('button');if(!el||handling)return;
-    let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile','family-access'].find(k=>el.hasAttribute('data-account-'+k));
+    let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile','family-access','cloud-backup-connect','cloud-backup-now'].find(k=>el.hasAttribute('data-account-'+k));
     if(el.hasAttribute('data-account-drive'))cmd=s.mode==='cloud'||driveConnected()?'sync':'connect';
     if(!cmd)return;
     if(syncBusy&&(cmd==='sync'||cmd==='connect'))return;
@@ -668,6 +774,10 @@ function installControls(user,s){
         if(s.mode!=='cloud'&&!driveConnected()&&!(await restoreDriveSession(user,activeSettings,epoch))){notify('Premi Sincronizza nella barra in alto o Rinnova accesso Drive.',true);return;}
         if(document.querySelector('.modal-backdrop'))throw Error('Chiudi prima le finestre di modifica.');
         await sync();
+      }else if(cmd==='cloud-backup-connect'){
+        await connectCloudBackup(user,s);
+      }else if(cmd==='cloud-backup-now'){
+        await runCloudBackup(false);notify('Backup JSON verificato.');
       }else if(cmd==='family-access'){
         await cloudMembersDialog(user);
       }else if(cmd==='profile'){
@@ -684,6 +794,12 @@ function installControls(user,s){
   });
   window.addEventListener('online',()=>{if(s.auto){if(folderEngine)void flushFolder();else requestAuto();}});
   window.addEventListener('offline',()=>setStatus('Offline: le modifiche restano sul dispositivo.'));
+  if(s.mode==='cloud'&&cloudSession?.role==='owner'){
+    const checkBackup=()=>{if(document.visibilityState==='visible')void automaticCloudBackup();};
+    window.addEventListener('focus',checkBackup);document.addEventListener('visibilitychange',checkBackup);window.addEventListener('online',checkBackup);
+    // A local clock check only; no repeated archive downloads or backup uploads.
+    interval=setInterval(checkBackup,60*60*1000);
+  }
   if(s.mode==='drive'){
     const refreshConnection=()=>{
       if(document.visibilityState!=='visible')return;
@@ -804,6 +920,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
           .watchMembership(s.spaceId,cloudSession.profileId,onCloudError,onCloudError);
         cloudUnwatch=()=>{stopHead();stopMember();};
       }
+      if(cloudSession.role==='owner')void loadCloudBackup(user,s,stamp);
       if(familyAdded)schedule();
     }else if(folderEngine)void flushFolder();
     else if(engine&&s.auto){if(familyAdded)schedule();else requestAuto();}
@@ -811,7 +928,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
 }
 function fatal(e){
   // Invalidate the account guard before touching the DOM, so in-flight work cannot reopen the archive.
-  epoch++;opened=false;dirty=false;clearTimeout(timer);timer=null;clearInterval(interval);cloudUnwatch?.();cloudUnwatch=null;statusObserver.disconnect();drive.clear();
+  epoch++;opened=false;dirty=false;clearTimeout(timer);timer=null;clearInterval(interval);cloudUnwatch?.();cloudUnwatch=null;statusObserver.disconnect();drive.clear();backupDrive.clear();
   document.querySelectorAll('.modal-backdrop').forEach(el=>el.remove());
   root.innerHTML=baseHTML('QUADRA','Impossibile aprire l’archivio','<p>Le copie esistenti sono conservate. Riprova senza cancellare i dati del browser.</p><div class="welcome-actions"><button class="btn primary" data-retry>Riprova</button><button class="btn" data-logout>Esci</button></div>');
   failure(e);button('retry',()=>location.reload());button('logout',async()=>{await logout();location.reload();});
@@ -841,7 +958,7 @@ auth.authStateReady().then(async()=>{
   if(mode==='redirect'){try{if(await getRedirectResult(auth))freshLogin=true;}catch(e){redirectError=e;}}
 
   onAuthStateChanged(auth,async user=>{
-    if(opened||window.QuadraAccountNamespace){if(!user||user.uid!==uid){epoch++;clearTimeout(timer);clearInterval(interval);cloudUnwatch?.();cloudUnwatch=null;drive.clear();clearDriveSessions(sessionStorage);root.replaceChildren();location.reload();}return;}
+    if(opened||window.QuadraAccountNamespace){if(!user||user.uid!==uid){epoch++;clearTimeout(timer);clearInterval(interval);cloudUnwatch?.();cloudUnwatch=null;drive.clear();backupDrive.clear();clearDriveSessions(sessionStorage);root.replaceChildren();location.reload();}return;}
     if(!user){epoch++;login();return;}
     if(uid&&uid!==user.uid){epoch++;drive.clear();clearDriveSessions(sessionStorage);localStorage.setItem('quadra-drive-logout-v1','1');}
     try{await accountReady(user);}catch(e){fatal(e);}

@@ -90,3 +90,6 @@ button[aria-busy="true"]::before{content:"";display:inline-block;flex:none;width
  .cloud-members-row{align-items:flex-start}
  .cloud-members-row .btn{min-height:44px}
 }
+
+.account-settings [data-cloud-backup-status],.account-settings [data-cloud-backup-quota]{overflow-wrap:anywhere;line-height:1.55}
+.account-settings [data-cloud-backup-quota]:empty{display:none}

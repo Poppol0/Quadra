@@ -109,3 +109,24 @@ test('membership listener detects revocation without changing archive revision',
    await assertFails(getDoc(child(m,'heads','current')));
  }finally{stop?.();}
 });
+
+test('backup configuration and daily reservation are owner-only and immutable',async()=>{
+ const {o}=await seed(),m=db('member');
+ await service(m,'member').accept(await service(o,'owner').invite('member@example.test','profile'));
+ const {CloudBackupCoordinator}=await import('../cloud-backup-coordinator.mjs');
+ const config={account:'drive-owner',folderId:'private-folder',folderName:'Backup Test'};
+ const owner=new CloudBackupCoordinator({db:o,user:user('owner'),space:'owner'});
+ assert.equal(await owner.read(),null);
+ await owner.configure(config);assert.deepEqual(await owner.read(),config);
+ const a=new CloudBackupCoordinator({db:db('owner'),user:user('owner'),space:'owner'});
+ const [first,second]=await Promise.all([owner.reserve('2026-12-04',config,async()=> 'file-a'),a.reserve('2026-12-04',config,async()=> 'file-b')]);
+ assert.deepEqual(first,second);
+ await assert.rejects(()=>a.configure({...config,folderId:'other'}));
+ for(const actor of [m,db('outsider'),db('owner',false)]){
+   await assertFails(getDoc(child(actor,'backupSettings','current')));
+   await assertFails(getDoc(child(actor,'backupDays','2026-12-04')));
+   await assertFails(setDoc(child(actor,'backupDays','2026-12-05'),{fileId:'fake',folderId:config.folderId,createdAt:serverTimestamp()}));
+ }
+ await assertFails(updateDoc(child(o,'backupDays','2026-12-04'),{fileId:'other'}));
+ await assertFails(deleteDoc(child(o,'backupSettings','current')));
+});

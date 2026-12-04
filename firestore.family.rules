@@ -196,6 +196,25 @@ service cloud.firestore {
         allow delete: if (cloudOwner(f) || (verified() && request.auth.uid == u))
           && !existsAfter(cloudIndexPath(u,f));
       }
+      // Owner-only backup coordination; no financial data or OAuth tokens.
+      match /backupSettings/{setting} {
+        allow get: if setting == 'current' && cloudOwner(f);
+        allow create: if setting == 'current' && cloudOwner(f)
+          && fields(request.resource.data,['account','folderId','folderName','createdAt'])
+          && validFolder(request.resource.data.account) && validFolder(request.resource.data.folderId)
+          && request.resource.data.folderName is string && request.resource.data.folderName.size() >= 1 && request.resource.data.folderName.size() <= 200
+          && request.resource.data.createdAt == request.time;
+        allow list, update, delete: if false;
+      }
+      match /backupDays/{day} {
+        allow get: if cloudOwner(f);
+        allow create: if cloudOwner(f) && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && fields(request.resource.data,['fileId','folderId','createdAt'])
+          && validFolder(request.resource.data.fileId)
+          && request.resource.data.folderId == get(/databases/$(database)/documents/quadraCloudSpaces/$(f)/backupSettings/current).data.folderId
+          && request.resource.data.createdAt == request.time;
+        allow list, update, delete: if false;
+      }
       match /heads/{h} {
         allow get: if h == 'current' && cloudAccess(f);
         allow list, delete: if false;
