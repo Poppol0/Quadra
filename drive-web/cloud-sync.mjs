@@ -16,7 +16,7 @@ export class CloudSync {
   }
   async sync(mode='auto'){
     this.check();
-    const local=await this.store.current(),base=await this.store.read('cloud-base'),remote=await this.archive.read();
+    const local=await this.store.current(),base=await this.store.read('cloud-base'),remote=await this.archive.read(mode==='recover'?null:base);
     this.check();if(!local)throw Error('Copia locale non disponibile.');
     splitCloud(local.state,local.documents);
     if(!remote){
