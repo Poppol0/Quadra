@@ -104,7 +104,8 @@
     "deploymentEnabled": {
       "*": false,
       "feat/drive-account": false,
-      "feat/web-pwa": true
+      "feat/web-pwa": true,
+      "feat/family-access": true
     }
   },
   "redirects": [
@@ -124,5 +125,5 @@
       "destination": "https://quadra-516113.firebaseapp.com/__/firebase/init.json"
     }
   ],
-  "ignoreCommand": "if [ \"$VERCEL_ENV\" = \"preview\" ]; then exit 0; else exit 1; fi"
+  "ignoreCommand": "if [ \"$VERCEL_ENV\" = \"preview\" ] && [ \"$VERCEL_GIT_COMMIT_REF\" != \"feat/family-access\" ]; then exit 0; else exit 1; fi"
 }
