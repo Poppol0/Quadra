@@ -40,3 +40,12 @@ test('concurrent independent operations merge, conflicting modifications stay lo
  f.edit(state([tx('a',200),tx('b'),tx('c')]));f.remote(state([tx('a',300),tx('b'),tx('c')]));
  assert.equal((await f.sync.sync()).status,'choice');assert.equal(f.stats().writes,1);
 });
+
+test('explicit remote recovery checkpoints and never publishes local conflicts',async()=>{
+ const b={revision:1,state:state([tx('a')])},f=fixture(b,b);
+ f.edit(state([tx('a',200)]));f.remote(state([tx('a',300)]));
+ assert.equal((await f.sync.sync('auto')).status,'choice');
+ assert.equal((await f.sync.sync('restore-remote')).pulled,true);
+ assert.equal((await f.store.current()).state.transactions[0].amount_cents,300);
+ assert.deepEqual(f.stats(),{writes:0,checkpoints:1});
+});

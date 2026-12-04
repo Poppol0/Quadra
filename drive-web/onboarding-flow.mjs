@@ -3,7 +3,7 @@ import {preferenceKey} from './settings.mjs';
 // Device preferences are not authorization and contain no OAuth tokens.
 export function setupKeyFor(project,uid){return preferenceKey(project,uid)+':setup-v2';}
 export function normalizeDraft(value){
-  if(!value||!['drive','local'].includes(value.mode))return null;
+  if(!value||!['drive','local','cloud'].includes(value.mode))return null;
   const folder=f=>isId(f?.id)&&typeof f.name==='string'&&f.name.length<=1024&&f.name.length?{id:f.id,name:f.name}:null;
   return {mode:value.mode,step:value.step===3?3:2,...(value.mode==='drive'&&isId(value.account)?{account:value.account,data:folder(value.data),backup:folder(value.backup)}:{})};
 }

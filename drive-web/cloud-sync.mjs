@@ -16,7 +16,7 @@ export class CloudSync {
   }
   async sync(mode='auto'){
     this.check();
-    const local=await this.store.current(),base=await this.store.read('cloud-base'),remote=await this.archive.read(mode==='recover'?null:base);
+    const local=await this.store.current(),base=await this.store.read('cloud-base'),remote=await this.archive.read(['recover','restore-remote'].includes(mode)?null:base);
     this.check();if(!local)throw Error('Copia locale non disponibile.');
     splitCloud(local.state,local.documents);
     if(!remote){
@@ -25,6 +25,7 @@ export class CloudSync {
       await this.store.write('cloud-base',{revision,state:local.state});return {status:'synced'};
     }
     if(mode==='initialize')return {status:'choice'};
+    if(mode==='restore-remote')return this.apply(local,remote);
     if(equivalentCloud(local.state,remote.state)){await this.store.write('cloud-base',remote);return {status:'synced'};}
     if(mode==='recover'&&!base)return this.apply(local,remote);
     if(!base)return {status:'choice'};

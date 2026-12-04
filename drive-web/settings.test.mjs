@@ -36,3 +36,12 @@ test('remember verified Drive email without changing archive identity or storing
   assert.equal(archiveNamespace('p','a',drive),archiveNamespace('p','a',saved));
   assert.equal(validSettings({...drive,accountEmail:'invalid'}).accountEmail,undefined);
 });
+
+test('cloud cache isolates project, user and family; never trusts stored role or profile',()=>{
+ const s={mode:'cloud',spaceId:'family1',role:'owner',profileId:'fake',token:'secret'};
+ assert.deepEqual(validSettings(s),{mode:'cloud',spaceId:'family1',auto:true});
+ assert.notEqual(archiveNamespace('p','a',s),archiveNamespace('p','b',s));
+ assert.notEqual(archiveNamespace('p','a',s),archiveNamespace('p','a',{...s,spaceId:'family2'}));
+ assert.notEqual(archiveNamespace('p','a',s),archiveNamespace('p','a',{mode:'local'}));
+ assert.throws(()=>validSettings({...s,spaceId:'../wrong'}));
+});

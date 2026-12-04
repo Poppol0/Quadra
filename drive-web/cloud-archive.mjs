@@ -28,7 +28,12 @@ export class CloudArchive {
         for(const key of e.removes)pending.set(key,null);
       }
       for(const [key,revision] of pending){
-        if(revision===null){cached.rows.delete(key);continue;}
+        if(revision===null){
+          this.check();
+          const deleted=await getDocFromServer(doc(this.rows,key));
+          if(deleted.exists())throw Error('Eliminazione cloud non coerente: riprova.');
+          cached.rows.delete(key);continue;
+        }
         this.check();
         const snap=await getDocFromServer(doc(this.rows,key)),row=snap.data();
         if(!snap.exists()||row.revision!==revision||key!==row.collection+'~'+row.id)throw Error('Record cloud incoerente: riprova.');

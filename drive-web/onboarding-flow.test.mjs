@@ -31,3 +31,7 @@ test('existing family selects only an active member by stable ID; removed profil
  assert.notEqual(profileKey('account1'),profileKey('account2'));
 });
 test('progress applies only to actual onboarding steps',()=>{for(let n=1;n<=4;n++)assert.equal(stepProgress('PASSAGGIO '+n+' DI 4'),n);assert.equal(stepProgress('QUADRA'),0);});
+
+test('cloud onboarding draft is a mode preference, not authorization',()=>{
+ assert.deepEqual(normalizeDraft({mode:'cloud',step:3,role:'owner',spaceId:'foreign',invite:'secret'}),{mode:'cloud',step:3});
+});

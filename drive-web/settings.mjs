@@ -1,8 +1,10 @@
 import {isId,assertFolders} from './model.mjs';
+import {familyId} from './family-access-model.mjs';
 const textId=v=>typeof v==='string'&&v.length>0&&v.length<=200;
 export function validSettings(value){
   if(!value||typeof value!=='object')throw new Error('Configurazione archivio non valida');
   if(value.mode==='local')return {mode:'local'};
+  if(value.mode==='cloud')return {mode:'cloud',spaceId:familyId(value.spaceId),auto:true};
   if(value.mode==='folder'){
     if(!isId(value.folderId)||!textId(value.dataName)||!textId(value.backupName))throw Error('Cartelle locali non valide');
     return {mode:'folder',folderId:value.folderId,dataName:value.dataName,backupName:value.backupName,auto:value.auto!==false};
@@ -19,7 +21,7 @@ export function preferenceKey(project,uid){
 }
 export function archiveNamespace(project,uid,settings){
   const s=validSettings(settings);preferenceKey(project,uid);
-  return encodeURIComponent(JSON.stringify([project,uid,s.mode,...(s.mode==='drive'?[s.account,s.data.id]:s.mode==='folder'?[s.folderId]:[])]));
+  return encodeURIComponent(JSON.stringify([project,uid,s.mode,...(s.mode==='drive'?[s.account,s.data.id]:s.mode==='folder'?[s.folderId]:s.mode==='cloud'?[s.spaceId]:[])]));
 }
 export function readPreference(storage,project,uid){
   const raw=storage.getItem(preferenceKey(project,uid));

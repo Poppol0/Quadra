@@ -1,4 +1,9 @@
 import {initializeApp} from 'firebase/app';
+import {getFirestore} from 'firebase/firestore';
+import {cloudAccess} from './cloud-access.mjs';
+import {CloudArchive} from './cloud-archive.mjs';
+import {CloudSync} from './cloud-sync.mjs';
+import {splitCloud,diffCloud} from './cloud-model.mjs';
 import {getAuth,setPersistence,browserLocalPersistence,browserSessionPersistence,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,sendEmailVerification,sendPasswordResetEmail,reload,signOut} from 'firebase/auth';
 import {Drive} from './drive.mjs';
 import {readDraft,writeDraft,driveArchiveAction,localArchiveAction,activeMembers,rememberedMember,profileKey,stepProgress} from './onboarding-flow.mjs';
@@ -14,7 +19,11 @@ import {validSettings,archiveNamespace,readPreference,savePreference,preferenceK
 
 const config=__QUADRA_FIREBASE__,driveConfig=__QUADRA_DRIVE__,scripts=__QUADRA_SCRIPTS__,path=__QUADRA_PATH__;
 const mode=googleMode({protocol:location.protocol,hostname:location.hostname,search:location.search,userAgent:navigator.userAgent,platform:navigator.platform,maxTouchPoints:navigator.maxTouchPoints});
-const auth=getAuth(initializeApp(googleAuthConfig(config,mode))),root=document.getElementById('app'),drive=new Drive(driveConfig);
+const firebaseApp=initializeApp(googleAuthConfig(config,mode));
+const auth=getAuth(firebaseApp),root=document.getElementById('app'),drive=new Drive(driveConfig);
+// Cloud pilot is only exposed by the isolated Beta build.
+const cloudPilot=path==='/beta';
+let cloudSession=null,cloudUnwatch=null;
 let uid=null,epoch=0,opened=false,loading=false,configuring=false,activeSettings=null,engine=null,store=null,folderEngine=null;
 let queue=Promise.resolve(),timer=null,interval=null,dirty=false,syncBusy=false,autoQueued=false,statusText='Non sincronizzato',activeUser=null;
 const errText=authError;
@@ -103,19 +112,43 @@ function chooseStorage(user,old=null){
   configuring=true;
   const draft=draftFor(user);
   root.innerHTML=baseHTML('PASSAGGIO 2 DI 4','Dove vuoi conservare i dati?',
-    '<p>Scegli dove salvare il tuo archivio. Quadra verificherà se esiste già nel passaggio successivo.</p><form class="welcome-actions" id="storage-choice"><fieldset class="storage-options"><legend class="setup-sr">Modalità di archiviazione</legend><label class="storage-option"><input type="radio" name="storage" value="drive"><span><strong>Google Drive</strong><small>Accedi ai tuoi conti da più dispositivi.</small></span></label><label class="storage-option"><input type="radio" name="storage" value="local"><span><strong>Browser / dispositivo</strong><small>Conserva i dati sul dispositivo, senza sincronizzazione cloud.</small></span></label><label class="storage-option storage-unavailable"><input type="radio" name="storage" value="db" disabled><span><strong>Database cloud</strong><small>In preparazione</small></span></label></fieldset><button type="submit" class="btn primary">Continua</button><button type="button" class="btn ghost" data-logout>Esci</button></form>');
+    '<p>Scegli dove salvare il tuo archivio. Quadra verificherà se esiste già nel passaggio successivo.</p><form class="welcome-actions" id="storage-choice"><fieldset class="storage-options"><legend class="setup-sr">Modalità di archiviazione</legend><label class="storage-option"><input type="radio" name="storage" value="drive"><span><strong>Google Drive</strong><small>Accedi ai tuoi conti da più dispositivi.</small></span></label><label class="storage-option"><input type="radio" name="storage" value="local"><span><strong>Browser / dispositivo</strong><small>Conserva i dati sul dispositivo, senza sincronizzazione cloud.</small></span></label>'+(cloudPilot?'<label class="storage-option"><input type="radio" name="storage" value="cloud"><span><strong>Archivio familiare cloud (Beta)</strong><small>Collaudo multiutente: usa solo dati fittizi, senza allegati.</small></span></label>':'<label class="storage-option storage-unavailable"><input type="radio" name="storage" value="db" disabled><span><strong>Database cloud</strong><small>In preparazione</small></span></label>')+'</fieldset><button type="submit" class="btn primary">Continua</button><button type="button" class="btn ghost" data-logout>Esci</button></form>');
   const form=root.querySelector('form');
-  const selected=draft?.mode||(old?.mode==='local'||old?.mode==='folder'?'local':'drive');
+  const selected=draft?.mode||(old?.mode==='cloud'&&cloudPilot?'cloud':old?.mode==='local'||old?.mode==='folder'?'local':'drive');
   form.elements.storage.value=selected;
-  form.onchange=()=>{const mode=form.elements.storage.value;if(['drive','local'].includes(mode))saveDraft(user,{...(draftFor(user)?.mode===mode?draftFor(user):{}),mode,step:2});};
+  form.onchange=()=>{const mode=form.elements.storage.value;if(['drive','local',...(cloudPilot?['cloud']:[])].includes(mode))saveDraft(user,{...(draftFor(user)?.mode===mode?draftFor(user):{}),mode,step:2});};
   form.onsubmit=e=>{
     e.preventDefault();if(loading)return;
     const mode=form.elements.storage.value;
-    if(!['drive','local'].includes(mode))return;
+    if(!['drive','local',...(cloudPilot?['cloud']:[])].includes(mode))return;
     saveDraft(user,{...(draftFor(user)?.mode===mode?draftFor(user):{}),mode,step:3});
-    if(mode==='drive')void folderWizard(user,old);else void localSetup(user,old);
+    if(mode==='drive')void folderWizard(user,old);else if(mode==='cloud')void cloudWizard(user,old);else void localSetup(user,old);
   };
   button('logout',busyUI(()=>logout()));
+}
+async function cloudWizard(user,old=null){
+  if(!cloudPilot){chooseStorage(user,old);return;}
+  const stamp=epoch,guard=()=>current(user,stamp),api=cloudAccess(getFirestore(firebaseApp),user,guard);
+  configuring=true;
+  root.innerHTML=baseHTML('PASSAGGIO 3 DI 4','Archivio familiare cloud',
+    '<p>Anteprima multiutente: usa un nuovo archivio di prova, con movimenti fittizi e senza documenti. Gli archivi Drive e locali non vengono importati o modificati.</p><div class="welcome-actions"><p data-cloud-status role="status">Verifica spazi disponibili…</p><div data-cloud-spaces></div><form data-cloud-create><label>Nome nuovo spazio<input name="label" maxlength="80" required></label><button class="btn primary" type="submit">Crea spazio di prova</button></form><form data-cloud-join><label>Codice invito<input name="invite" autocomplete="off" required maxlength="200"></label><button class="btn" type="submit">Accetta invito</button></form><button class="btn ghost" data-back>Indietro</button><button class="btn ghost" data-logout>Esci</button></div>');
+  const list=root.querySelector('[data-cloud-spaces]'),status=root.querySelector('[data-cloud-status]'),create=root.querySelector('[data-cloud-create]'),join=root.querySelector('[data-cloud-join]');
+  const open=id=>openArchive(user,{mode:'cloud',spaceId:id},{connect:true,setup:true,strict:true});
+  async function refresh(){
+    if(!guard()||!list.isConnected)return;
+    const spaces=await api.read();
+    if(!guard()||!list.isConnected)return;
+    list.replaceChildren();status.textContent=spaces.length?'Scegli uno spazio autorizzato.':'Non ci sono ancora spazi familiari.';
+    create.hidden=spaces.some(s=>s.role==='owner');
+    for(const s of spaces){
+      const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=s.label+' · '+(s.role==='owner'?'Proprietario':'Collaboratore');b.onclick=busyUI(()=>open(s.id));list.append(b);
+    }
+  }
+  create.onsubmit=e=>{e.preventDefault();void busyUI(async()=>{if(!guard())throw Error('Sessione terminata.');const id=await api.create(create.elements.label.value);await open(id);})(e);};
+  join.onsubmit=e=>{e.preventDefault();void busyUI(async()=>{if(!guard())throw Error('Sessione terminata.');const id=await api.accept(join.elements.invite.value);join.elements.invite.value='';await open(id);})(e);};
+  button('back',()=>{if(!loading)setupBack(user,old,'cloud');});
+  button('logout',busyUI(()=>logout()));
+  try{await refresh();}catch(e){if(guard()&&list.isConnected){status.textContent='Spazi cloud non disponibili. Verifica le regole Firebase e la connessione.';failure(e);create.hidden=true;join.hidden=true;}}
 }
 function setupBack(user,old,mode){
   saveDraft(user,{...(draftFor(user)||{}),mode,step:2});chooseStorage(user,old);
@@ -413,6 +446,7 @@ async function connectRemembered(user,s,stamp,{temporary=false}={}){
 }
 async function resume(user,s,{freshLogin=false}={}){
   configuring=false;
+  if(s.mode==='cloud'){if(!cloudPilot){chooseStorage(user,null);return;}await openArchive(user,s,{connect:true,strict:true});return;}
   if(s.mode!=='drive'){
     const cached=await cachedArchiveExists(indexedDB,archiveNamespace(config.projectId,user.uid,s));
     if(!cached){saveDraft(user,{mode:'local',step:3});await localSetup(user,s,{browserOnly:s.mode==='local'});return;}
@@ -475,7 +509,7 @@ function refreshIndicators(){
   for(const n of document.querySelectorAll('[data-account-drive],[data-account-sync]')){
     if(n.getAttribute('aria-busy')!==String(syncBusy))n.setAttribute('aria-busy',String(syncBusy));
     if(n.textContent!=='Sincronizza')n.textContent='Sincronizza';
-    const title=driveConnected()?statusText:'Sincronizza: rinnova il collegamento Drive se necessario. '+statusText;
+    const title=activeSettings?.mode==='cloud'||driveConnected()?statusText:'Sincronizza: rinnova il collegamento Drive se necessario. '+statusText;
     if(n.title!==title)n.title=title;
   }
 }
@@ -488,17 +522,22 @@ function sync(mode='manual'){
     if(mode==='auto'&&document.querySelector('.modal-backdrop'))return {status:'remote-pending'};
     syncBusy=true;refreshIndicators();
     try{
-    if(!driveConnected()&&!(activeSettings?.mode==='drive'&&await restoreDriveSession(activeUser,activeSettings,epoch))){setStatus('Cartelle Drive memorizzate. Copia locale attiva; premi Sincronizza per ricollegarti.');return {status:'offline'};}
+    const isCloud=activeSettings?.mode==='cloud';
+    if(!isCloud&&!driveConnected()&&!(activeSettings?.mode==='drive'&&await restoreDriveSession(activeUser,activeSettings,epoch))){setStatus('Cartelle Drive memorizzate. Copia locale attiva; premi Sincronizza per ricollegarti.');return {status:'offline'};}
     setStatus('Sincronizzazione in corso…');
-      const result=await engine.sync(mode,confirmation);
+      let result=await engine.sync(mode,confirmation);
+      if(isCloud&&mode==='manual'&&result.status==='choice'){
+        const recover=await ask('Conflitto tra copie','Le modifiche locali sono conservate. Esporta la copia locale prima di recuperare il cloud. Il recupero crea una copia di sicurezza locale e non scrive sul server.',[['Conserva copia locale',false],['Recupera cloud',true]]);
+        if(recover)result=await engine.sync('restore-remote');
+      }
       setStatus(result.merged?'Sincronizzato: movimenti indipendenti unificati.':statuses[result.status]||result.status);
       if(result.pulled&&!['startup','resume','initialize','recover'].includes(mode))await window.QuadraOnlineReload?.();
-      if(result.status==='synced'&&activeSettings.auto&&!['startup','resume','initialize','recover'].includes(mode)){
+      if(!isCloud&&result.status==='synced'&&activeSettings.auto&&!['startup','resume','initialize','recover'].includes(mode)){
         try{await engine.backup({automatic:true});}catch(e){setStatus('Dati sincronizzati; backup non riuscito: '+errText(e));}
       }
       if(result.status==='local-pending')schedule();
       return result;
-    }catch(e){setStatus('Dati locali conservati. '+errText(e));if(['startup','initialize','recover'].includes(mode))throw e;return {status:'error'};}finally{syncBusy=false;refreshIndicators();}
+    }catch(e){if(activeSettings?.mode==='cloud'&&e?.code==='permission-denied'){fatal(e);return {status:'error'};}setStatus('Dati locali conservati. '+errText(e));if(['startup','initialize','recover'].includes(mode))throw e;return {status:'error'};}finally{syncBusy=false;refreshIndicators();}
   });
 }
 // A committed mutation requests a sync; never periodically poll Drive.
@@ -506,7 +545,7 @@ function sync(mode='manual'){
 function requestAuto(){
   if(!opened||!engine||!activeSettings?.auto||!navigator.onLine||autoQueued||document.querySelector('.modal-backdrop'))return;
   autoQueued=true;dirty=false;
-  void sync('auto').finally(()=>{autoQueued=false;if(dirty)armSync();});
+  void sync('auto').then(result=>{if(result.status==='remote-pending')dirty=true;}).finally(()=>{autoQueued=false;if(dirty)armSync();});
 }
 function armSync(){
   clearTimeout(timer);
@@ -528,17 +567,43 @@ function flushFolder(manual=false){
     }catch(e){setStatus('Copia nel browser conservata. '+errText(e));if(manual)throw e;}
   });
 }
+async function cloudMembersDialog(user){
+  if(activeSettings?.mode!=='cloud'||cloudSession?.role!=='owner')throw Error('Solo il proprietario può gestire gli inviti.');
+  const stamp=epoch,api=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp));
+  const {members,invites}=await api.list(),record=await store.current();
+  const overlay=document.createElement('div');overlay.className='modal-backdrop';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label','Accessi familiari');
+  const box=document.createElement('div');box.className='modal';
+  box.innerHTML='<h2>Accessi familiari (Beta)</h2><p>Invita un account con email verificata e associalo a un componente esistente. Condividi il codice soltanto con il destinatario.</p><form class="welcome-actions"><label>Email del destinatario<input type="email" name="email" required></label><label>Componente<select name="profile" required><option value="">Seleziona</option>'+activeMembers(record.state).map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join('')+'</select></label><button class="btn primary" type="submit">Genera invito</button></form><p data-cloud-invite-result role="status"></p><input data-cloud-invite-code readonly hidden aria-label="Codice invito"><h3>Collaboratori</h3><div data-cloud-members></div><h3>Inviti</h3><div data-cloud-invites></div><button class="btn" type="button" data-cloud-close>Chiudi</button>';
+  overlay.append(box);document.body.append(overlay);
+  const close=()=>overlay.remove(),form=box.querySelector('form'),result=box.querySelector('[data-cloud-invite-result]'),code=box.querySelector('[data-cloud-invite-code]');
+  let busy=false;
+  async function run(fn){if(busy)return;busy=true;try{await fn();}catch(e){result.textContent=errText(e);}finally{busy=false;}}
+  const list=(items,node,render,action,label)=>{
+    node.replaceChildren();if(!items.length){node.textContent='Nessuno';return;}
+    for(const item of items){
+      const row=document.createElement('div'),p=document.createElement('p');p.textContent=render(item);row.append(p);
+      if(action){const b=document.createElement('button');b.type='button';b.className='btn ghost';b.textContent=label;b.onclick=()=>void run(async()=>{if(await ask(label+'?','L’operazione modifica soltanto gli accessi allo spazio cloud.',[['Annulla',false],['Conferma',true]])){await action(item);await refresh();}});row.append(b);}node.append(row);
+    }
+  };
+  function render(m,i){
+    list(m,box.querySelector('[data-cloud-members]'),x=>x.email,x=>api.revoke(x.id),'Revoca accesso');
+    list(i.filter(x=>x.acceptedBy===null),box.querySelector('[data-cloud-invites]'),x=>x.email,x=>api.cancel(x.id),'Annulla invito');
+  }
+  async function refresh(){const r=await api.list();if(overlay.isConnected)render(r.members,r.invites);}
+  form.onsubmit=e=>{e.preventDefault();void run(async()=>{const token=await api.invite(form.elements.email.value,form.elements.profile.value);code.value=token;code.hidden=false;code.select();result.textContent='Invito creato, valido 7 giorni. Copia il codice e invialo al destinatario.';await refresh();});};
+  box.querySelector('[data-cloud-close]').onclick=close;render(members,invites);
+}
 function installControls(user,s){
-  window.QuadraDrive={startup:async()=>{},controls:()=>s.mode==='drive'?'<button type="button" class="btn sm" data-account-drive>Sincronizza</button>':''};
-  window.QuadraLocalFolder={...window.QuadraLocalFolder,persist:async()=>{schedule();},controls:()=>renderAccountPanel(user,s,statusText,activeProfile)};
-  window.QuadraAccountStorage=()=>({data_dir:s.mode==='drive'?'Google Drive / '+s.data.name+' (copia locale su questo dispositivo)':s.mode==='folder'?s.dataName+' (copia locale nel browser)':'Archivio privato del browser',backup_dir:s.mode==='drive'?'Google Drive / '+s.backup.name:s.mode==='folder'?s.backupName:'Download sul dispositivo',directory_picker_available:false,data_dir_locked:true});
+  window.QuadraDrive={startup:async()=>{},controls:()=>['drive','cloud'].includes(s.mode)?'<button type="button" class="btn sm" data-account-drive>Sincronizza</button>':''};
+  window.QuadraLocalFolder={...window.QuadraLocalFolder,persist:async()=>{schedule();},controls:()=>renderAccountPanel(user,s,statusText,activeProfile,cloudSession)};
+  window.QuadraAccountStorage=()=>({data_dir:s.mode==='cloud'?'Firestore / spazio familiare Beta':s.mode==='drive'?'Google Drive / '+s.data.name+' (copia locale su questo dispositivo)':s.mode==='folder'?s.dataName+' (copia locale nel browser)':'Archivio privato del browser',backup_dir:s.mode==='drive'?'Google Drive / '+s.backup.name:s.mode==='folder'?s.backupName:'Download sul dispositivo',directory_picker_available:false,data_dir_locked:true});
   window.QuadraDriveBackup=s.mode==='drive'?()=>serial(async()=>{check();const file=await engine.backup();setStatus('Backup Drive verificato: '+file.name);return file.name;}):s.mode==='folder'?()=>serial(async()=>{check();const name=await folderEngine.snapshot('backup');setStatus('Backup verificato: '+name);return name;}):null;
   statusObserver.observe(root,{childList:true,subtree:true});
   let handling=false;
   document.addEventListener('click',async e=>{
     const el=e.target.closest('button');if(!el||handling)return;
-    let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile'].find(k=>el.hasAttribute('data-account-'+k));
-    if(el.hasAttribute('data-account-drive'))cmd=driveConnected()?'sync':'connect';
+    let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile','family-access'].find(k=>el.hasAttribute('data-account-'+k));
+    if(el.hasAttribute('data-account-drive'))cmd=s.mode==='cloud'||driveConnected()?'sync':'connect';
     if(!cmd)return;
     if(syncBusy&&(cmd==='sync'||cmd==='connect'))return;
     handling=true;el.disabled=true;el.setAttribute('aria-busy','true');
@@ -563,9 +628,11 @@ function installControls(user,s){
         setStatus('Google Drive collegato.');
         await sync();
       }else if(cmd==='sync'){
-        if(!driveConnected()&&!(await restoreDriveSession(user,activeSettings,epoch))){notify('Premi Sincronizza nella barra in alto o Rinnova accesso Drive.',true);return;}
+        if(s.mode!=='cloud'&&!driveConnected()&&!(await restoreDriveSession(user,activeSettings,epoch))){notify('Premi Sincronizza nella barra in alto o Rinnova accesso Drive.',true);return;}
         if(document.querySelector('.modal-backdrop'))throw Error('Chiudi prima le finestre di modifica.');
         await sync();
+      }else if(cmd==='family-access'){
+        await cloudMembersDialog(user);
       }else if(cmd==='profile'){
         localStorage.removeItem(profileKey(window.QuadraAccountNamespace));location.reload();
       }else if(cmd==='backup'){await window.QuadraDriveBackup();notify('Backup Drive completato.');}
@@ -597,10 +664,17 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
   if(!current(user,stamp))return;
   // Read cached presence before loading scripts or creating a default archive.
   const namespace=archiveNamespace(config.projectId,user.uid,s);
-  const hadCache=(requireCache||setup)?await cachedArchiveExists(indexedDB,namespace):false;
+  const hadCache=(requireCache||setup||s.mode==='cloud')?await cachedArchiveExists(indexedDB,namespace):false;
+  if(s.mode==='cloud'){
+    if(!cloudPilot)throw Error('Archivio cloud disponibile solo nella Beta.');
+    const spaces=await cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp)).read();
+    cloudSession=spaces.find(x=>x.id===s.spaceId)||null;
+    if(!cloudSession)throw Error('Accesso allo spazio familiare non autorizzato.');
+  }
   if(requireCache&&!hadCache)throw Error('Su questo dispositivo non esiste ancora una copia: collega Google Drive.');
   if(!current(user,stamp))return;
   window.QuadraAccountNamespace=namespace;
+  window.QuadraCloudPilot=s.mode==='cloud';
   window.QuadraAccountGuard=()=>current(user,stamp);
   root.innerHTML='<div class="boot">Quadra <p>Verifica archivio…</p></div>';
   activeUser=user;activeSettings=s;configuring=false;
@@ -611,7 +685,39 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
     await window.QuadraBrowser.load();
     const browser=window.QuadraBrowser;
     store={current:()=>browser.current(),read:k=>browser.access('readonly',(st,done)=>{st.get(k).onsuccess=e=>done(e.target.result);}),write:(k,v)=>browser.access('readwrite',st=>st.put(v,k)),checkpoint:()=>browser.checkpoint(),replace:(r,rev)=>browser.save(r.state,{documents:r.documents},rev,{fromDisk:true})};
-    if(s.mode==='drive'){
+    let cloudFamilyPrepared=false;
+    if(s.mode==='cloud'){
+      const db=getFirestore(firebaseApp),guard=()=>current(user,stamp);
+      const cloud=new CloudArchive({db,user,space:s.spaceId,validate:window.QuadraData.validate,guard});
+      engine=new CloudSync({archive:cloud,store,validate:window.QuadraData.validate,guard,canApply:()=>!document.querySelector('.modal-backdrop')});
+      const head=await cloud.head(),base=await store.read('cloud-base');
+      if(!head){
+        if(base||cloudSession.role!=='owner')throw Error('Archivio cloud non inizializzato o non disponibile.');
+        if(!(await ask('Inizializzare uno spazio di prova?','Usa soltanto dati fittizi. Nessun archivio Drive o locale sarà migrato.',[['Annulla',false],['Crea archivio di prova',true]])))throw Error('Inizializzazione annullata.');
+        await familyWizard(user,stamp);cloudFamilyPrepared=true;
+        const result=await engine.sync('initialize');
+        if(result.status!=='synced')throw Error('Inizializzazione cloud non riuscita.');
+      }else{
+        if(!base&&hadCache&&!(await ask('Recuperare lo spazio cloud?','La copia locale precedente verrà conservata per il recupero.',[['Annulla',false],['Recupera',true]])))throw Error('Recupero annullato.');
+        const result=await engine.sync(base?'startup':'recover');
+        if(result.status!=='synced')throw Error('Archivio cloud non aperto: '+(statuses[result.status]||result.status));
+      }
+      const record=await store.current();
+      if(cloudSession.role==='editor'){
+        const member=rememberedMember(record.state,cloudSession.profileId);
+        if(!member)throw Error('Profilo associato non disponibile. Contatta il proprietario.');
+        rememberProfile(member);cloudFamilyPrepared=true;
+      }
+      window.QuadraCloudValidateWrite=async(value,changes,options)=>{
+        if(!guard())throw Error('Sessione terminata.');
+        if(options.fromDisk)return;
+        const local=await store.current(),baseline=await store.read('cloud-base');
+        splitCloud(value,changes.documents??local.documents);
+        const delta=diffCloud(baseline?.state??local.state,value);
+        if(cloudSession.role==='editor'&&delta.puts.some(x=>x.row.collection==='members')||cloudSession.role==='editor'&&delta.removes.some(k=>k.startsWith('members~')))throw Error('Solo il proprietario può modificare i componenti.');
+      };
+      setStatus('Archivio familiare Beta sincronizzato.');
+    }else if(s.mode==='drive'){
       rememberDriveSession(user,s);
       engine=new ArchiveSync({drive,store,codec:window.QuadraData,settings:s,guard:()=>current(user,stamp),canApply:()=>!document.querySelector('.modal-backdrop')});
       if(connect){
@@ -641,18 +747,22 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
     if(!current(user,stamp))throw Error('Sessione cambiata');
     savePreference(localStorage,config.projectId,user.uid,s);
     saveDraft(user,null);
-    const familyAdded=await familyWizard(user,stamp);
+    const familyAdded=cloudFamilyPrepared?false:await familyWizard(user,stamp);
     if(!current(user,stamp))return;
     installControls(user,s);
     opened=true;
     if(familyAdded)location.hash='overview';
     await scriptLoad('/app.js');
-    if(folderEngine)void flushFolder();
+    if(s.mode==='cloud'){
+      let seen=(await store.read('cloud-base'))?.revision||0;
+      cloudUnwatch=engine.archive.watch(revision=>{if(revision!==seen){seen=revision;schedule();}},error=>{if(error?.code==='permission-denied')fatal(error);else setStatus('Ascolto cloud non disponibile. '+errText(error));});
+      if(familyAdded)schedule();
+    }else if(folderEngine)void flushFolder();
     else if(engine&&s.auto){if(familyAdded)schedule();else requestAuto();}
   }catch(e){fatal(e);}
 }
 function fatal(e){
-  clearTimeout(timer);clearInterval(interval);drive.clear();epoch++;opened=false;
+  clearTimeout(timer);clearInterval(interval);cloudUnwatch?.();cloudUnwatch=null;statusObserver.disconnect();drive.clear();epoch++;opened=false;
   root.innerHTML=baseHTML('QUADRA','Impossibile aprire l’archivio','<p>Le copie esistenti sono conservate. Riprova senza cancellare i dati del browser.</p><div class="welcome-actions"><button class="btn primary" data-retry>Riprova</button><button class="btn" data-logout>Esci</button></div>');
   failure(e);button('retry',()=>location.reload());button('logout',async()=>{await logout();location.reload();});
 }
@@ -669,7 +779,7 @@ async function accountReady(user){
   if(callbackResult==='linked'&&setup?.uid===user.uid&&(setup.wizard===2||typeof setup.recover==='boolean')&&Date.now()-setup.at<15*60*1000){await folderWizard(user,s,{callback:true});return;}
   const draft=draftFor(user);
   if(reconfigure){saveDraft(user,null);chooseStorage(user,s);return;}
-  if(draft?.step===3){if(draft.mode==='drive')await folderWizard(user,s);else await localSetup(user,s);return;}
+  if(draft?.step===3){if(draft.mode==='drive')await folderWizard(user,s);else if(draft.mode==='cloud'&&cloudPilot)await cloudWizard(user,s);else await localSetup(user,s);return;}
   if(draft||!s)chooseStorage(user,s);else await resume(user,s,{freshLogin:explicit});
 }
 if('serviceWorker'in navigator)navigator.serviceWorker.register(path+'/sw.js',{scope:path+'/'}).then(reg=>{
@@ -681,7 +791,7 @@ auth.authStateReady().then(async()=>{
   if(mode==='redirect'){try{if(await getRedirectResult(auth))freshLogin=true;}catch(e){redirectError=e;}}
 
   onAuthStateChanged(auth,async user=>{
-    if(opened||window.QuadraAccountNamespace){if(!user||user.uid!==uid){epoch++;clearTimeout(timer);clearInterval(interval);drive.clear();clearDriveSessions(sessionStorage);root.replaceChildren();location.reload();}return;}
+    if(opened||window.QuadraAccountNamespace){if(!user||user.uid!==uid){epoch++;clearTimeout(timer);clearInterval(interval);cloudUnwatch?.();cloudUnwatch=null;drive.clear();clearDriveSessions(sessionStorage);root.replaceChildren();location.reload();}return;}
     if(!user){epoch++;login();return;}
     if(uid&&uid!==user.uid){epoch++;drive.clear();clearDriveSessions(sessionStorage);localStorage.setItem('quadra-drive-logout-v1','1');}
     try{await accountReady(user);}catch(e){fatal(e);}
