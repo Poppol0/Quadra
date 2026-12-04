@@ -65,3 +65,30 @@ test('collaborator cannot change anagrafica or forge audit actor',async()=>{
  b.update(child(m,'heads','current'),{revision:2,commitId:commit,updatedBy:'owner',updatedAt:serverTimestamp()});
  await assertFails(b.commit());
 });
+
+
+test('incremental archive read keeps unchanged records, applies updates, additions and deletions',async()=>{
+ const {o,a,s}=await seed(),m=db('member');
+ await service(m,'member').accept(await service(o,'owner').invite('member@example.test','profile'));
+ const ca=archive(m,'member'),base=await ca.read();
+ assert.deepEqual(await ca.read(base),base);
+ const next=state([record('a',200),record('b'),record('c')]);
+ await a.commit(1,s,next);
+ const newer=state([record('b',300),record('c'),record('d')]);
+ await a.commit(2,next,newer);
+ const delta=await ca.read(base),full=await ca.read();
+ assert.deepEqual(delta,full);
+ assert.equal(delta.revision,3);
+ assert.deepEqual(delta.state.transactions,[record('b',300),record('c'),record('d')]);
+ assert.deepEqual(await ca.read(delta),delta);
+ await service(o,'owner').revoke('member');
+ await assert.rejects(()=>ca.read(delta));
+});
+test('incremental archive handles metadata-only revisions and rejects inconsistent baseline',async()=>{
+ const {a,s}=await seed(),base=await a.read(),next={...s,version:6};
+ await a.commit(1,s,next);
+ const delta=await a.read(base);
+ assert.deepEqual(delta,await a.read());
+ assert.equal(delta.state.version,6);
+ await assert.rejects(()=>a.read({...delta,commitId:'invalid'}),/Base cloud incoerente/);
+});
