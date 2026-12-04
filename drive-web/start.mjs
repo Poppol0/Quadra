@@ -777,6 +777,8 @@ async function connectCloudFiles(user,s){
     if(!await ask('Creare la cartella allegati?','Quadra crea una nuova cartella dedicata nel tuo Drive. I documenti saranno cifrati e non saranno accessibili tramite link pubblici.',[['Annulla',false],['Crea cartella',true]]))return;
     if(!guard())return;
     const folder=await attachmentDrive.createFolder('Quadra - Allegati cloud');
+    // Prevent editors of the dedicated folder from changing its sharing settings.
+    await attachmentDrive.json('files/'+encodeURIComponent(folder.id)+'?fields=id,writersCanShare',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({writersCanShare:false})});
     cloudFilesConfig=await cloudFilesDirectory.configure({folderId:folder.id,folderName:folder.name,account:identity.permissionId});
   }else if(!owner){
     await attachmentDrive.prepare();

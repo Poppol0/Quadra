@@ -15,7 +15,8 @@ export class CloudBackupCoordinator{
   async configure(raw){
     this.check();const config=backupSettings(raw);
     return runTransaction(this.db,async tx=>{
-      const old=await tx.get(this.configRef);this.check();
+      const old=await tx.get(this.configRef),attachments=await tx.get(doc(this.db,'quadraCloudSpaces',this.space,'attachmentSettings','current'));this.check();
+      if(attachments.exists()&&attachments.data().folderId===config.folderId)throw Error('La cartella allegati deve restare separata.');
       if(old.exists()){
         const existing=backupSettings(old.data());
         if(existing.account!==config.account||existing.folderId!==config.folderId)throw Error('La famiglia ha già una cartella backup configurata. Ricollega quella cartella.');

@@ -10,6 +10,7 @@ import {execFileSync} from 'node:child_process';
 import {initializeApp,deleteApp} from 'firebase/app';
 import {getAuth,connectAuthEmulator,createUserWithEmailAndPassword,sendEmailVerification,applyActionCode,signOut} from 'firebase/auth';
 import {chromium} from 'playwright';
+import {MockDrive} from './mock-drive.mjs';
 const project='demo-quadra-family';
 const authHost='127.0.0.1:9099',firestoreHost='127.0.0.1:8089';
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST,authHost);
@@ -38,6 +39,21 @@ function swap(s,a,b){assert.ok(s.includes(a),'Required test build hook: '+a);ret
 let testSource=swap(original,"import {getFirestore} from 'firebase/firestore';","import {getFirestore,connectFirestoreEmulator} from 'firebase/firestore';");
 testSource=swap(testSource,"import {getAuth,setPersistence","import {connectAuthEmulator,getAuth,setPersistence");
 testSource=swap(testSource,"// Cloud pilot is only exposed by the isolated Beta build.","connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});\nconnectFirestoreEmulator(getFirestore(firebaseApp),'127.0.0.1',8089);\n// Cloud pilot is only exposed by the isolated Beta build.");
+// Only in this temporary emulator build, bypass the interactive OAuth/picker UI.
+// All actual attachment/backup code still uses Drive.request against the mock API.
+testSource=swap(testSource,"// Cloud pilot is only exposed by the isolated Beta build.",`
+Drive.prototype.prepareToken=async function(){this.tokenReady=true;};
+Drive.prototype.prepare=async function(){this.ready=true;this.tokenReady=true;};
+Drive.prototype.authorize=async function({settings=null,guard=()=>true}={}){
+ this.token='mock:'+auth.currentUser.email;this.expires=Date.now()+3600000;
+ return this.identify(settings,guard);
+};
+Drive.prototype.pick=async function(kind){
+ const rows=await this.json('files?fields=files(id,name,mimeType)');
+ const file=rows.files.find(f=>kind==='folder'?f.name==='Quadra - Allegati cloud':f.mimeType==='application/octet-stream');
+ return file?(kind==='folder'?this.folder(file.id):this.file(file.id)):null;
+};
+// Cloud pilot is only exposed by the isolated Beta build.`);
 try{
  await writeFile(source,testSource);
  execFileSync(process.execPath,[resolve(root,'scripts/build_drive_account.mjs'),'--beta'],{cwd:root,stdio:'inherit',env:{...process.env,QUADRA_FIREBASE_API_KEY:cfg.apiKey,QUADRA_FIREBASE_AUTH_DOMAIN:cfg.authDomain,QUADRA_FIREBASE_PROJECT_ID:project,QUADRA_FIREBASE_APP_ID:cfg.appId,QUADRA_DRIVE_CLIENT_ID:'123456789-demo.apps.googleusercontent.com',QUADRA_PICKER_API_KEY:'fake-picker-key',QUADRA_GOOGLE_PROJECT_NUMBER:'123456789'}});
@@ -60,10 +76,12 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const origin='http://127.0.0.1:'+server.address().port;
 let browser,owner,member;
+const mockDrive=new MockDrive();
+const waitUntil=async(predicate,label)=>{const end=Date.now()+45000;do{if(await predicate())return;await new Promise(r=>setTimeout(r,200));}while(Date.now()<end);assert.fail(label);};
 async function session(email){
  const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:1000}});
  // Prevent any request to real Firebase or Google accounts during the test.
- await ctx.route('**/*',route=>{const u=new URL(route.request().url());return u.protocol==='http:'&&u.hostname==='127.0.0.1'?route.continue():route.abort();});
+ await ctx.route('**/*',route=>{const u=new URL(route.request().url());return u.origin==='https://www.googleapis.com'?mockDrive.route(route):u.protocol==='http:'&&u.hostname==='127.0.0.1'?route.continue():route.abort();});
  const page=await ctx.newPage();page.setDefaultTimeout(30000);
  page.on('pageerror',e=>console.error('Browser error:',e.message));
  await page.goto(origin+'/beta/');
@@ -174,6 +192,57 @@ try{
  await waitSynced(member,{id:tx.id,cents:1250});
  await waitSynced(owner,{id:tx.id,cents:1250});
  console.log('PASS: automatic member-to-owner update');
+ // Exercise the real settings UI and storage API against the test Drive.
+ await owner.evaluate(()=>{location.hash='settings';});
+ await owner.locator('[data-account-cloud-files-connect]').click();
+ await owner.getByRole('button',{name:'Crea cartella',exact:true}).click();
+ await owner.locator('[data-cloud-files-status]').getByText('Condivisioni Drive verificate: 1 collaboratori.',{exact:true}).waitFor();
+ const shared=[...mockDrive.files.values()].find(f=>f.name==='Quadra - Allegati cloud');
+ assert.ok(shared&&shared.permissions.some(p=>p.emailAddress===memberEmail&&p.role==='writer'));
+ await member.evaluate(()=>{location.hash='settings';});
+ await member.locator('[data-account-cloud-files-connect]').click();
+ await member.locator('[data-cloud-files-status]').getByText('Drive allegati collegato.',{exact:true}).waitFor();
+ const pdf='%PDF-1.4 fake receipt bytes, unchanged';
+ const upload=await member.evaluate(async({id,pdf})=>{
+   await window.QuadraBrowser.load();
+   const res=await fetch('/api/transactions/'+encodeURIComponent(id)+'/attachments',{method:'POST',headers:{'X-Quadra-Filename':'test.pdf','X-Quadra-Tag':'scontrino','Content-Type':'application/pdf'},body:new Blob([pdf],{type:'application/pdf'})});
+   return {ok:res.ok,data:await res.json()};
+ },{id:tx.id,pdf});
+ assert.ok(upload.ok,JSON.stringify(upload.data));
+ const ref=upload.data.attachment;
+ assert.equal(ref.storage,'drive-encrypted-v1');
+ assert.equal(ref.size,pdf.length);
+ assert.equal(mockDrive.files.get(ref.drive_file_id).bytes.includes(Buffer.from(pdf)),false);
+ await waitUntil(async()=>Boolean((await current(owner)).state.transactions.find(t=>t.id===tx.id)?.attachments?.some(a=>a.id===ref.id)),'Attachment reference not received on second device');
+ assert.deepEqual((await current(owner)).documents,{});
+ assert.deepEqual((await current(member)).documents,{});
+ const exported=await owner.evaluate(async(id)=>{
+   const res=await fetch('/api/backup-completo.zip');
+   if(!res.ok)throw Error((await res.json()).error);
+   const archive=await window.QuadraData.restore(await res.blob(),'Quadra.zip');
+   const meta=archive.state.transactions.flatMap(t=>t.attachments||[]).find(a=>a.id===id);
+   return {text:await archive.documents[id].text(),storage:meta.storage||null};
+ },ref.id);
+ assert.deepEqual(exported,{text:pdf,storage:null});
+ console.log('PASS: encrypted upload, reference-only sync, cross-account download and verified portable ZIP');
+ await owner.locator('[data-account-cloud-backup-connect]').click();
+ await owner.getByRole('button',{name:'Crea cartella privata',exact:true}).click();
+ await waitUntil(async()=> (await owner.locator('[data-cloud-backup-status]').textContent()).startsWith('Backup verificato:'),'Automatic backup not verified');
+ const backups=()=>[...mockDrive.files.values()].filter(f=>f.appProperties?.quadraCloudBackup==='v1');
+ assert.equal(backups().filter(f=>f.appProperties.quadraKind==='auto').length,1);
+ const backupFolder=[...mockDrive.files.values()].find(f=>f.name==='Quadra - Backup cloud');
+ assert.equal(backupFolder.permissions.length,1);
+ assert.match(await owner.locator('[data-cloud-backup-quota]').textContent(),/85%/);
+ await owner.locator('[data-account-cloud-backup-now]').click();
+ await waitUntil(()=>backups().some(f=>f.appProperties.quadraKind==='manual'),'Manual backup not created');
+ await waitUntil(async()=> (await owner.locator('[data-cloud-backup-status]').textContent()).includes('-manuale-'),'Manual backup not verified');
+ assert.equal(backups().length,2);
+ const backup=JSON.parse(backups().find(f=>f.appProperties.quadraKind==='auto').bytes.toString());
+ assert.equal(backup.transactions.find(t=>t.id===tx.id).attachments[0].drive_file_id,ref.drive_file_id);
+ await owner.locator('[data-account-sync]').click();
+ await waitUntil(async()=>!(await owner.locator('[data-account-sync]').getAttribute('aria-busy')==='true'),'Sync not finished');
+ assert.equal(backups().filter(f=>f.appProperties.quadraKind==='auto').length,1);
+ console.log('PASS: verified private automatic and manual backups, quota warning and no duplicate daily backup');
  await setAmount(owner,tx.id,null);
  await waitSynced(owner,{id:tx.id,missing:true});
  await waitSynced(member,{id:tx.id,missing:true});
@@ -186,6 +255,7 @@ try{
  await owner.getByRole('button',{name:'Revoca accesso',exact:true}).click();
  await owner.getByRole('button',{name:'Conferma',exact:true}).click();
  await owner.locator('[data-cloud-members]').getByText('Nessuno',{exact:true}).waitFor();
+ assert.ok(!shared.permissions.some(p=>p.emailAddress===memberEmail),'Drive folder permission removed');
  await owner.locator('[data-cloud-close]').click();
  const blocked=member.getByRole('heading',{name:'Impossibile aprire l’archivio'});
  await blocked.waitFor();
