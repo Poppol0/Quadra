@@ -1,4 +1,5 @@
-// Cloud beta: one record per accounting entity. No binary documents.
+// Cloud: one record per accounting entity; only encrypted Drive references, never binaries.
+import {attachmentRef} from './cloud-attachment-model.mjs';
 // Stable record IDs avoid rewriting a whole collection after a deletion.
 export const SECTIONS=['transactions','recurring','payment_plans','budgets','goals','categories','accounts','statements','import_rules','members'];
 export const MAX_WRITES=350;
@@ -23,7 +24,8 @@ function cleanMeta(value){
 }
 function record(section,row){
   if(!names.has(section)||!row||!idOK(row.id))fail('Registrazione non valida.');
-  if(row.attachments?.length||row.document!=null)fail('Il database cloud in questa fase non gestisce allegati. Conserva il backup originale.');
+  if(row.attachments!=null){if(section!=='transactions'||!Array.isArray(row.attachments)||row.attachments.length>20)fail('Allegati cloud non validi.');for(const a of row.attachments)attachmentRef(a);}
+  if(row.document!=null){if(section!=='statements'||row.document.mime_type!=='application/pdf')fail('Documento cloud non valido.');attachmentRef(row.document);}
   const json=encode(row);
   if(bytes(json)>30000)fail('Registrazione troppo grande.');
   return {collection:section,id:row.id,json};

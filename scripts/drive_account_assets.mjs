@@ -24,6 +24,13 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   runtime=swap(runtime,"new URL(typeof input === 'string' ? input : input.url, location.href)","new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)");
   runtime=swap(runtime,"    try {\n      if (url.pathname === '/api/state'","    try {\n      if(window.QuadraAccountGuard?.()!==true)return json({error:'Sessione terminata'},401);\n      if (url.pathname === '/api/state'");
   runtime=swap(runtime,"      if (url.pathname === '/api/state' && method === 'GET')", "      if(window.QuadraCloudPilot && method==='POST' && url.pathname==='/api/archives/restore')return json({error:'Ripristino non disponibile nello spazio cloud Beta'},409);\n      if (url.pathname === '/api/state' && method === 'GET')");
+  runtime=swap(runtime,"          blob = new Blob([blob], { type: mime });","          blob = new Blob([blob], { type: mime });\n          if(window.QuadraCloudPilot){if(!window.QuadraCloudPutFile)throw Error('Collega il Drive allegati');meta=await window.QuadraCloudPutFile(meta,blob);}");
+  runtime=swap(runtime,"record.documents[meta.id] = blob;","if(!window.QuadraCloudPilot)record.documents[meta.id] = blob;");
+  runtime=swap(runtime,"item.attachments.push(meta); record.documents[meta.id] = blob;","item.attachments.push(meta); if(!window.QuadraCloudPilot)record.documents[meta.id] = blob;");
+  runtime=swap(runtime,"const blob = record.documents?.[id];","if(window.QuadraCloudPilot)continue;\n      const blob = record.documents?.[id];");
+  runtime=swap(runtime,"await QuadraData.backup(await current())","await QuadraData.backup(window.QuadraCloudPortable?await window.QuadraCloudPortable(await current()):await current())");
+  runtime=swap(runtime,"const blob = await QuadraData.backup(await current());","const blob = await QuadraData.backup(window.QuadraCloudPortable?await window.QuadraCloudPortable(await current()):await current());");
+  runtime=swap(runtime,"return QuadraData.backup(value);","return QuadraData.backup(window.QuadraCloudPortable?await window.QuadraCloudPortable(value):value);");
   runtime=swap(runtime,"if (url.pathname === '/api/storage') return json({","if (url.pathname === '/api/storage') return json(window.QuadraAccountStorage?.() || {");
   runtime=swap(runtime,"      if (url.pathname === '/api/backup/save-to-folder' && method === 'POST') {\n        const blob","      if (url.pathname === '/api/backup/save-to-folder' && method === 'POST') {\n        if(window.QuadraDriveBackup)return json({name:await window.QuadraDriveBackup()});\n        const blob");
   app=swap(app,'Nessuna sincronizzazione cloud in questa versione.','Se hai collegato Google Drive, la sincronizzazione e i backup usano le cartelle da te scelte.');
@@ -33,6 +40,8 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   app=swap(app,"owner:familyMembers()[0]?.name||'Famiglia'","owner:(familyMembers().find(m=>m.id===window.QuadraActiveMemberId)||familyMembers()[0])?.name||'Famiglia'");
   app=swap(app,"a.owner===familyMembers()[0]?.name","a.owner===(familyMembers().find(m=>m.id===window.QuadraActiveMemberId)||familyMembers()[0])?.name");
   app=adaptAccountUI(app);
+  // Cloud files are retrieved only on an explicit click, never as background thumbnails.
+  app=swap(app,"a.mime_type.startsWith('image/')?`<img loading=\\\"lazy\\\" src=\\\"\u0024{href}\\\" alt=\\\"Anteprima di \u0024{esc(a.name)}\\\">`","a.mime_type.startsWith('image/')&&!window.QuadraCloudPilot?`<img loading=\\\"lazy\\\" src=\\\"\u0024{href}\\\" alt=\\\"Anteprima di \u0024{esc(a.name)}\\\">`");
   // Late UI events and hash changes must not redraw a closed or revoked account.
   app=swap(app,'function render(){','function render(){\n if(window.QuadraAccountGuard?.()!==true)return;');
   // Per-account notification preferences and deduplication. Theme can remain device-wide.

@@ -11,7 +11,7 @@ test('records round trip with stable IDs, ordering is not a change',()=>{
 });
 test('binary documents and oversize batches never silently pass',()=>{
  assert.throws(()=>splitCloud(state(),{file:{}}),/allegati/i);
- assert.throws(()=>splitCloud(state([{id:'a',attachments:[{id:'x'}]}])),/allegati/i);
+ assert.throws(()=>splitCloud(state([{id:'a',attachments:[{id:'x'}]}])),/allegato/i);
  assert.throws(()=>diffCloud(null,state(Array.from({length:351},(_,i)=>tx('a'+i)))),/350/);
 });
 test('merge preserves independent records and rejects overlapping changes',()=>{

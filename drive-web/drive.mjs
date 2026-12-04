@@ -91,11 +91,12 @@ export class Drive {
     const picker=google.picker;
     const view=new picker.DocsView(picker.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(kind==='folder').setMode(picker.DocsViewMode.LIST);
     if(kind==='folder')view.setMimeTypes(folderMime);
+    else if(kind==='cloud-file')view.setMimeTypes('application/octet-stream');
     else view.setMimeTypes('application/zip,application/x-zip-compressed,application/octet-stream');
     const id=await new Promise((resolve,reject)=>{
       const p=new picker.PickerBuilder().setDeveloperKey(this.config.apiKey).setAppId(this.config.appId)
         .setOAuthToken(this.token).setOrigin(location.origin).addView(view)
-        .setTitle(kind==='folder'?'Scegli la cartella Quadra':'Scegli un archivio ZIP')
+        .setTitle(kind==='folder'?'Scegli la cartella Quadra':kind==='cloud-file'?'Autorizza il documento Quadra':'Scegli un archivio ZIP')
         .setCallback(r=>{
           if(r.action===picker.Action.CANCEL)resolve(null);
           else if(r.action===picker.Action.PICKED){const id=r.docs?.[0]?.id;isId(id)?resolve(id):reject(new Error('Selezione non valida'));}

@@ -196,6 +196,17 @@ service cloud.firestore {
         allow delete: if (cloudOwner(f) || (verified() && request.auth.uid == u))
           && !existsAfter(cloudIndexPath(u,f));
       }
+      // Dedicated attachment folder: member-readable, owner-created, immutable.
+      match /attachmentSettings/{setting} {
+        allow get: if setting == 'current' && cloudAccess(f);
+        allow create: if setting == 'current' && cloudOwner(f)
+          && fields(request.resource.data,['account','folderId','folderName','createdAt'])
+          && validFolder(request.resource.data.account) && validFolder(request.resource.data.folderId)
+          && request.resource.data.folderName is string && request.resource.data.folderName.size() >= 1 && request.resource.data.folderName.size() <= 200
+          && request.resource.data.createdAt == request.time
+          && (!exists(/databases/$(database)/documents/quadraCloudSpaces/$(f)/backupSettings/current) || request.resource.data.folderId != get(/databases/$(database)/documents/quadraCloudSpaces/$(f)/backupSettings/current).data.folderId);
+        allow list, update, delete: if false;
+      }
       // Owner-only backup coordination; no financial data or OAuth tokens.
       match /backupSettings/{setting} {
         allow get: if setting == 'current' && cloudOwner(f);
@@ -203,7 +214,8 @@ service cloud.firestore {
           && fields(request.resource.data,['account','folderId','folderName','createdAt'])
           && validFolder(request.resource.data.account) && validFolder(request.resource.data.folderId)
           && request.resource.data.folderName is string && request.resource.data.folderName.size() >= 1 && request.resource.data.folderName.size() <= 200
-          && request.resource.data.createdAt == request.time;
+          && request.resource.data.createdAt == request.time
+          && (!exists(/databases/$(database)/documents/quadraCloudSpaces/$(f)/attachmentSettings/current) || request.resource.data.folderId != get(/databases/$(database)/documents/quadraCloudSpaces/$(f)/attachmentSettings/current).data.folderId);
         allow list, update, delete: if false;
       }
       match /backupDays/{day} {

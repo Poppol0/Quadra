@@ -130,3 +130,16 @@ test('backup configuration and daily reservation are owner-only and immutable',a
  await assertFails(updateDoc(child(o,'backupDays','2026-12-04'),{fileId:'other'}));
  await assertFails(deleteDoc(child(o,'backupSettings','current')));
 });
+
+test('attachment folder is member-readable, owner-created and separate from backup',async()=>{
+ const {o}=await seed(),m=db('member');await service(m,'member').accept(await service(o,'owner').invite('member@example.test','profile'));
+ const {CloudAttachmentDirectory}=await import('../cloud-attachment.mjs');
+ const config={account:'drive-owner',folderId:'attachments-folder',folderName:'Attachments Test'};
+ const directory=new CloudAttachmentDirectory({db:o,user:user('owner'),space:'owner'});
+ await directory.configure(config);
+ const member=new CloudAttachmentDirectory({db:m,user:user('member'),space:'owner'});assert.deepEqual(await member.read(),config);
+ await assertFails(getDoc(child(db('outsider'),'attachmentSettings','current')));
+ await assertFails(updateDoc(child(m,'attachmentSettings','current'),{folderName:'modified'}));
+ await assertFails(setDoc(child(o,'backupSettings','current'),{...config,createdAt:serverTimestamp()}));
+ await service(o,'owner').revoke('member');await assert.rejects(()=>member.read());
+});
