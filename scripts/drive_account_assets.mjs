@@ -12,7 +12,7 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   if(!/<meta http-equiv="Content-Security-Policy"[^>]+>/.test(html))throw new Error('CSP originale mancante');
   const policy=["default-src 'self'","script-src 'self' https://accounts.google.com https://apis.google.com https://www.gstatic.com https://*.googleapis.com","style-src 'self' 'unsafe-inline' https://accounts.google.com","img-src 'self' blob: data: https://*.googleusercontent.com https://www.gstatic.com","connect-src 'self' blob: https://accounts.google.com https://*.googleapis.com https://apis.google.com https://"+config.authDomain,"frame-src 'self' https://accounts.google.com https://docs.google.com https://drive.google.com https://"+config.authDomain,"object-src 'none'","base-uri 'none'","form-action 'self'"].join('; ');
   html=html.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/,'<meta http-equiv="Content-Security-Policy" content="'+policy+'">');
-  html=swap(html,'</head>','<link rel="stylesheet" href="/account.css">\n<script type="module" src="/account-start.js"></script>\n</head>');
+  html=swap(html,'</head>','<link rel="stylesheet" href="/account.css">\n<script defer src="/startup-recovery.js"></script>\n<script type="module" src="/account-start.js"></script>\n</head>');
   html=html.replace('Contabilità familiare locale.','Contabilità familiare con archivio personale.');
   runtime=swap(runtime,"const request = indexedDB.open('quadra-online', 1);","if(!window.QuadraAccountNamespace||window.QuadraAccountGuard?.()!==true) { reject(new Error('Sessione Quadra assente')); return; }\n    const request = indexedDB.open('quadra-account-'+window.QuadraAccountNamespace, 1);");
   runtime=swap(runtime,"    validate(value);\n    let conflict","    validate(value);\n    await window.QuadraCloudValidateWrite?.(value,changes,options);\n    let conflict");
@@ -73,7 +73,7 @@ export function makeWorker(shell,version,prefix=''){
     "self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(p=>new Request(p,{cache:'reload'}))))));\n"+
     "self.addEventListener('message',e=>{if(e.data?.type==='QUADRA_ACTIVATE_UPDATE'&&e.source?.url){const u=new URL(e.source.url);if(u.origin===location.origin&&u.pathname.startsWith(PREFIX+'/'))e.waitUntil(self.skipWaiting());}});\n"+
     "self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("+JSON.stringify(family)+")&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));\n"+
-    "self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin||!u.pathname.startsWith(PREFIX+'/'))return;const p=e.request.mode==='navigate'?PREFIX+'/index.html':u.pathname;if(!SHELL.includes(p))return;e.respondWith(caches.open(CACHE).then(async c=>(await c.match(p))||fetch(e.request)));});\n";
+    "self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin||!u.pathname.startsWith(PREFIX+'/'))return;const p=u.pathname===PREFIX+'/'?PREFIX+'/index.html':u.pathname;if(!SHELL.includes(p)||(e.request.mode==='navigate'&&p!==PREFIX+'/index.html'))return;e.respondWith(caches.open(CACHE).then(async c=>(await c.match(p))||fetch(e.request)));});\n";
 }
 export function configFromEnv(env){
   const names={apiKey:'QUADRA_FIREBASE_API_KEY',authDomain:'QUADRA_FIREBASE_AUTH_DOMAIN',projectId:'QUADRA_FIREBASE_PROJECT_ID',appId:'QUADRA_FIREBASE_APP_ID'};
