@@ -269,6 +269,30 @@ try{
  await blocked.waitFor();
  assert.equal(await member.locator('.desktop-add[data-action=add-tx]').count(),0,'Revoked account cannot reopen its cached archive');
  console.log('PASS: passive revocation, local API lock and blocked reopen');
+ // Re-invitation must be reachable directly from the blocked screen.
+ await owner.locator('[data-account-family-access]').click();
+ const newForm=owner.locator('.modal-backdrop form');
+ await newForm.locator('input[name=email]').fill(memberEmail);
+ await newForm.locator('select[name=profile]').selectOption({label:'Collaboratore Test'});
+ await newForm.locator('button[type=submit]').click();
+ const newInvite=owner.locator('[data-cloud-invite-code]');
+ await newInvite.waitFor({state:'visible'});
+ const newCode=await newInvite.inputValue();assert.notEqual(newCode,invite);
+ await owner.locator('[data-cloud-close]').click();
+ await member.locator('[data-cloud-rejoin]').click();
+ await member.locator('[data-cloud-join] input[name=invite]').fill(newCode);
+ await member.locator('[data-cloud-join] button[type=submit]').click();
+ await member.locator('[data-account-drive]').waitFor();
+ await waitSynced(member,{id:tx.id,missing:true});
+ assert.equal(await member.evaluate(()=>window.QuadraAccountGuard()),true);
+ assert.equal(await member.evaluate(()=>window.QuadraActiveMemberId),memberState.members.find(m=>m.name==='Collaboratore Test').id);
+ await owner.locator('[data-account-cloud-files-share]').click();
+ await owner.locator('[data-cloud-files-status]').getByText('Condivisioni Drive verificate: 1 collaboratori.',{exact:true}).waitFor();
+ assert.ok(shared.permissions.some(p=>p.emailAddress===memberEmail&&p.role==='writer'));
+ await member.evaluate(()=>{location.hash='settings';});
+ await member.locator('[data-account-cloud-files-connect]').click();
+ await member.locator('[data-cloud-files-status]').getByText('Drive allegati collegato.',{exact:true}).waitFor();
+ console.log('PASS: new invitation after revocation, preserved archive and restored Drive sharing');
  console.log('Cloud browser end-to-end test passed in local emulators.');
 }catch(e){
  for(const [name,page] of [['owner',owner],['member',member]])if(page){

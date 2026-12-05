@@ -93,16 +93,29 @@ export class Drive {
     if(kind==='folder')view.setMimeTypes(folderMime);
     else if(kind==='cloud-file')view.setMimeTypes('application/octet-stream');
     else view.setMimeTypes('application/zip,application/x-zip-compressed,application/octet-stream');
+    const generation=this.generation;
     const id=await new Promise((resolve,reject)=>{
-      const p=new picker.PickerBuilder().setDeveloperKey(this.config.apiKey).setAppId(this.config.appId)
-        .setOAuthToken(this.token).setOrigin(location.origin).addView(view)
-        .setTitle(kind==='folder'?'Scegli la cartella Quadra':kind==='cloud-file'?'Autorizza il documento Quadra':'Scegli un archivio ZIP')
-        .setCallback(r=>{
-          if(r.action===picker.Action.CANCEL)resolve(null);
-          else if(r.action===picker.Action.PICKED){const id=r.docs?.[0]?.id;isId(id)?resolve(id):reject(new Error('Selezione non valida'));}
-        }).build();
-      p.setVisible(true);
+      let instance,timer,settled=false;
+      const finish=(value,error)=>{
+        if(settled)return;settled=true;clearTimeout(timer);
+        try{instance?.setVisible(false);instance?.dispose();}catch(_){}
+        if(error)reject(error);else resolve(value);
+      };
+      try{
+        instance=new picker.PickerBuilder().setDeveloperKey(this.config.apiKey).setAppId(this.config.appId)
+          .setOAuthToken(this.token).setOrigin(location.origin).addView(view)
+          .setTitle(kind==='folder'?'Scegli la cartella Quadra':kind==='cloud-file'?'Autorizza il documento Quadra':'Scegli un archivio ZIP')
+          .setCallback(r=>{
+            if(generation!==this.generation){finish(null,Error('Sessione terminata'));return;}
+            if(r.action===picker.Action.CANCEL)finish(null);
+            else if(r.action==='error'||(picker.Action.ERROR&&r.action===picker.Action.ERROR))finish(null,Error('Selettore Google Drive non disponibile. Verifica la chiave API di Google Picker, i siti autorizzati (anche docs.google.com) e le API abilitate.'));
+            else if(r.action===picker.Action.PICKED){const id=r.docs?.[0]?.id;isId(id)?finish(id):finish(null,Error('Selezione non valida'));}
+          }).build();
+        timer=setTimeout(()=>finish(null,Error('Tempo scaduto nel selettore Google Drive. Riprova il collegamento.')),180000);
+        instance.setVisible(true);
+      }catch(error){finish(null,error);}
     });
+    if(generation!==this.generation)throw Error('Sessione terminata');
     if(!id)return null;
     return kind==='folder'?this.folder(id):this.file(id);
   }
