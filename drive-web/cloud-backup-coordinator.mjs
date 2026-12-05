@@ -10,7 +10,7 @@ export class CloudBackupCoordinator{
     Object.assign(this,{db,user,space:familyId(space),guard});
     this.configRef=doc(db,'quadraCloudSpaces',this.space,'backupSettings','current');
   }
-  check(){if(!this.guard()||!this.user?.emailVerified||this.user.uid!==this.space)throw Error('Solo il proprietario può gestire i backup cloud.');}
+  check(){if(!this.guard()||!this.user?.emailVerified)throw Error('Solo il proprietario può gestire i backup cloud.');}
   async read(){this.check();const snap=await getDocFromServer(this.configRef);this.check();return snap.exists()?backupSettings(snap.data()):null;}
   async configure(raw){
     this.check();const config=backupSettings(raw);

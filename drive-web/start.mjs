@@ -154,7 +154,7 @@ async function cloudWizard(user,old=null){
     const spaces=await api.read();
     if(!guard()||!list.isConnected)return;
     list.replaceChildren();status.textContent=spaces.length?'Scegli uno spazio autorizzato.':'Non ci sono ancora spazi familiari.';
-    create.hidden=spaces.some(s=>s.role==='owner');
+    create.hidden=false;
     for(const s of spaces){
       const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=s.label+' · '+(s.role==='owner'?'Proprietario':'Collaboratore');b.onclick=busyUI(()=>open(s.id));list.append(b);
     }
@@ -589,7 +589,7 @@ function flushFolder(manual=false){
 }
 async function cloudMembersDialog(user){
   if(activeSettings?.mode!=='cloud'||cloudSession?.role!=='owner')throw Error('Solo il proprietario può gestire gli inviti.');
-  const stamp=epoch,api=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp));
+  const stamp=epoch,api=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp),activeSettings.spaceId);
   const {members,invites}=await api.list(),record=await store.current();
   const overlay=document.createElement('div');overlay.className='modal-backdrop';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label','Accessi familiari');
   const box=document.createElement('div');box.className='modal cloud-members-modal';
@@ -754,7 +754,7 @@ function filesConnected(){return filesGuard()&&cloudFilesConfig&&attachmentDrive
 function filesService(){
   if(!filesConnected())throw Error('Collega il Drive degli allegati nelle Impostazioni.');
   const stamp=epoch,user=activeUser,archive=engine.archive;
-  return new CloudAttachments({drive:attachmentDrive,space:activeSettings.spaceId,config:cloudFilesConfig,user,guard:()=>current(user,stamp)&&filesGuard(),authorize:async()=>{if(!await archive.head())throw Error('Archivio non autorizzato.');}});
+  return new CloudAttachments({drive:attachmentDrive,space:activeSettings.spaceId,config:cloudFilesConfig,user,guard:()=>current(user,stamp)&&filesGuard(),authorize:async()=>{if(!await archive.head())throw Error('Archivio non autorizzato.');},authorizeOwner:async()=>{if(!await verifyResetOwner(user,activeSettings,{fresh:true}))throw Error('Solo il proprietario può gestire gli allegati.');}});
 }
 async function loadCloudFiles(user,s,stamp){
   cloudFilesDirectory=new CloudAttachmentDirectory({db:getFirestore(firebaseApp),user,space:s.spaceId,guard:()=>current(user,stamp)});
@@ -812,7 +812,7 @@ async function connectCloudFiles(user,s){
 }
 async function shareCloudFiles(user){
   if(cloudSession.role!=='owner')throw Error('Solo il proprietario gestisce gli accessi.');
-  const stamp=epoch,api=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp)),service=filesService();
+  const stamp=epoch,api=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp),activeSettings.spaceId),service=filesService();
   const {members}=await api.list();const count=await service.reconcile(members.map(m=>m.email));
   filesStatus('Condivisioni Drive verificate: '+count+' collaboratori.');
 }
@@ -835,7 +835,7 @@ async function verifyResetOwner(user,s,{fresh=false}={}){
   const stamp=epoch;
   if(!current(user,stamp)||!user.emailVerified)return false;
   if(s.mode==='cloud'){
-    if(cloudSession?.role!=='owner'||s.spaceId!==user.uid)return false;
+    if(cloudSession?.role!=='owner'||cloudSession.id!==s.spaceId)return false;
     if(fresh){
       const spaces=await cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp)).read();
       return current(user,stamp)&&spaces.some(x=>x.id===s.spaceId&&x.role==='owner');
@@ -877,7 +877,7 @@ async function restartOwnerSetup(user,s){
   }catch(error){root.inert=false;resetInProgress=false;fatal(error);}
 }
 function installControls(user,s){
-  resetOwner=s.mode==='cloud'?cloudSession?.role==='owner'&&s.spaceId===user.uid:s.mode==='local'||s.mode==='folder';
+  resetOwner=s.mode==='cloud'?cloudSession?.role==='owner'&&cloudSession.id===s.spaceId:s.mode==='local'||s.mode==='folder';
   window.QuadraDrive={startup:async()=>{},controls:()=>['drive','cloud'].includes(s.mode)?'<button type="button" class="btn sm" data-account-drive>Sincronizza</button>':''};
   window.QuadraLocalFolder={...window.QuadraLocalFolder,persist:async()=>{schedule();},controls:()=>renderAccountPanel(user,s,statusText,activeProfile,cloudSession,cloudBackupView,cloudFilesView,resetOwner)};
   window.QuadraAccountStorage=()=>({data_dir:s.mode==='cloud'?'Firestore / spazio familiare':s.mode==='drive'?'Google Drive / '+s.data.name+' (copia locale su questo dispositivo)':s.mode==='folder'?s.dataName+' (copia locale nel browser)':'Archivio privato del browser',backup_dir:s.mode==='drive'?'Google Drive / '+s.backup.name:s.mode==='folder'?s.backupName:'Download sul dispositivo',directory_picker_available:false,data_dir_locked:true});

@@ -108,7 +108,7 @@ service cloud.firestore {
     function cloudHeadPath(f) { return /databases/$(database)/documents/quadraCloudSpaces/$(f)/heads/current; }
     function cloudAuditPath(f,c) { return /databases/$(database)/documents/quadraCloudSpaces/$(f)/audit/$(c); }
     function cloudRecordPath(f,k) { return /databases/$(database)/documents/quadraCloudSpaces/$(f)/records/$(k); }
-    function cloudOwner(f) { return verified() && request.auth.uid == f && exists(cloudPath(f)); }
+    function cloudOwner(f) { return verified() && exists(cloudPath(f)) && get(cloudPath(f)).data.ownerUid == request.auth.uid; }
     function cloudMember(f) {
       return verified() && exists(cloudMemberPath(f,request.auth.uid))
         && get(cloudMemberPath(f,request.auth.uid)).data.email == request.auth.token.email.lower();
@@ -159,11 +159,11 @@ service cloud.firestore {
         && d.updatedBy == request.auth.uid;
     }
     match /quadraCloudSpaces/{f} {
-      allow get: if verified() && (request.auth.uid == f || cloudMember(f));
-      allow list: if false;
-      allow create: if verified() && request.auth.uid == f
+      allow get: if verified() && ((request.auth.uid == f && !exists(cloudPath(f))) || cloudOwner(f) || cloudMember(f));
+      allow list: if verified() && resource.data.ownerUid == request.auth.uid;
+      allow create: if verified() && (request.auth.uid == f || f.matches('^space_[a-f0-9]{32}$'))
         && fields(request.resource.data,['ownerUid','label','mode','createdAt'])
-        && request.resource.data.ownerUid == f
+        && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.label is string && request.resource.data.label.size() >= 1 && request.resource.data.label.size() <= 80
         && request.resource.data.mode == 'cloud-beta' && request.resource.data.createdAt == request.time;
       allow update, delete: if false;
@@ -177,7 +177,7 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time && request.resource.data.expiresAt is timestamp
           && request.resource.data.expiresAt > request.time && request.resource.data.expiresAt <= request.time + duration.value(8,'d')
           && request.resource.data.acceptedBy == null && request.resource.data.acceptedAt == null;
-        allow update: if validCode(i) && cloudPending(resource.data) && request.auth.uid != f
+        allow update: if validCode(i) && cloudPending(resource.data) && !cloudOwner(f)
           && !exists(cloudMemberPath(f,request.auth.uid))
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['acceptedBy','acceptedAt'])
           && request.resource.data.acceptedBy == request.auth.uid && request.resource.data.acceptedAt == request.time
@@ -189,7 +189,7 @@ service cloud.firestore {
       match /members/{u} {
         allow get: if cloudOwner(f) || (verified() && request.auth.uid == u);
         allow list: if cloudOwner(f);
-        allow create: if verified() && request.auth.uid == u && u != f && exists(cloudPath(f))
+        allow create: if verified() && request.auth.uid == u && !cloudOwner(f) && exists(cloudPath(f))
           && fields(request.resource.data,['uid','email','role','profileId','inviteId','joinedAt'])
           && validCode(request.resource.data.inviteId) && cloudAcceptance(f,u,request.resource.data);
         allow update: if false;
@@ -256,7 +256,7 @@ service cloud.firestore {
     }
     match /quadraCloudIndex/{u}/spaces/{f} {
       allow get, list: if verified() && request.auth.uid == u;
-      allow create: if verified() && request.auth.uid == u && u != f
+      allow create: if verified() && request.auth.uid == u && !cloudOwner(f)
         && fields(request.resource.data,['spaceId','joinedAt'])
         && request.resource.data.spaceId == f && request.resource.data.joinedAt == request.time
         && !exists(cloudMemberPath(f,u))

@@ -5,7 +5,7 @@ export class CloudArchive {
   constructor({db,user,space,validate=()=>{},guard=()=>true}){
     this.db=db;this.user=user;this.space=familyId(space);this.guard=guard;this.validate=validate;
     const root=doc(db,'quadraCloudSpaces',this.space);
-    this.headRef=doc(collection(root,'heads'),'current');this.rows=collection(root,'records');this.audit=collection(root,'audit');
+    this.root=root;this.headRef=doc(collection(root,'heads'),'current');this.rows=collection(root,'records');this.audit=collection(root,'audit');
   }
   check(){if(!this.guard()||!this.user?.emailVerified)throw Error('Sessione terminata.');return familyId(this.user.uid);}
   async head(){this.check();const snap=await getDocFromServer(this.headRef);this.check();if(!snap.exists())return null;const h=snap.data();if(!Number.isSafeInteger(h.revision)||h.revision<1||typeof h.meta!=='string')throw Error('Indice cloud non valido.');return h;}
@@ -62,7 +62,7 @@ export class CloudArchive {
       const snap=await tx.get(this.headRef);this.check();
       const revision=snap.exists()?snap.data().revision:0;
       if(revision!==expected)throw Error('Conflitto cloud: nessuna sovrascrittura.');
-      if(!revision&&uid!==this.space)throw Error('Solo il proprietario può inizializzare.');
+      if(!revision){const owner=await tx.get(this.root);this.check();if(!owner.exists()||owner.data().ownerUid!==uid)throw Error('Solo il proprietario può inizializzare.');}
       const nextRevision=revision+1;
       for(const {key,row} of changes.puts)tx.set(doc(this.rows,key),{...row,updatedBy:uid,revision:nextRevision});
       for(const key of changes.removes)tx.delete(doc(this.rows,key));

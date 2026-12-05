@@ -143,3 +143,23 @@ test('attachment folder is member-readable, owner-created and separate from back
  await assertFails(setDoc(child(o,'backupSettings','current'),{...config,createdAt:serverTimestamp()}));
  await service(o,'owner').revoke('member');await assert.rejects(()=>member.read());
 });
+
+test('multiple owned spaces isolate records, invitations, settings and membership',async()=>{
+ const {o,a,s}=await seed(),second=await service(o,'owner').create('Nuovo archivio');
+ assert.match(second,/^space_[a-f0-9]{32}$/);assert.notEqual(second,'owner');
+ const owned=await service(o,'owner').read();assert.deepEqual(new Set(owned.map(x=>x.id)),new Set(['owner',second]));
+ const isolated=new CloudArchive({db:o,user:user('owner'),space:second});
+ const empty=state();await isolated.commit(0,null,empty);assert.deepEqual((await isolated.read()).state.transactions,[]);assert.deepEqual((await a.read()).state.transactions,s.transactions);
+ const api=cloudAccess(o,user('owner'),()=>true,second),m=db('member');
+ const code=await api.invite('member@example.test','profile');assert.ok(code.startsWith(second+'.'));
+ await service(m,'member').accept(code);assert.equal((await api.list()).members.length,1);assert.equal((await service(o,'owner').list()).members.length,0);
+ await assertFails(getDoc(child(m,'heads','current')));
+ const memberArchive=new CloudArchive({db:m,user:user('member'),space:second});assert.equal((await memberArchive.read()).revision,1);
+ await assert.rejects(()=>cloudAccess(m,user('member'),()=>true,second).invite('outsider@example.test','profile'));
+ await assertFails(getDocs(collection(db('outsider'),'quadraCloudSpaces')));
+ await assertFails(updateDoc(doc(o,'quadraCloudSpaces',second),{ownerUid:'outsider'}));
+ const {CloudBackupCoordinator}=await import('../cloud-backup-coordinator.mjs');
+ const backup=new CloudBackupCoordinator({db:o,user:user('owner'),space:second});await backup.configure({account:'drive-owner',folderId:'second-backup',folderName:'Backup secondo'});
+ assert.equal((await backup.read()).folderId,'second-backup');
+ await api.revoke('member');await assert.rejects(()=>memberArchive.read());assert.deepEqual((await a.read()).state.transactions,s.transactions);
+});

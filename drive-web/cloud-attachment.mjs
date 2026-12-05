@@ -1,4 +1,5 @@
 import {doc,getDocFromServer,runTransaction,serverTimestamp} from 'firebase/firestore';
+import {requireCloudOwner} from './cloud-access.mjs';
 import {familyId,normalizeInviteEmail} from './family-access-model.mjs';
 import {isId} from './model.mjs';
 import {attachmentSettings,attachmentRef,encryptAttachment,decryptAttachment} from './cloud-attachment-model.mjs';
@@ -9,7 +10,7 @@ export class CloudAttachmentDirectory{
   check(){if(!this.guard()||!this.user.emailVerified)throw Error('Sessione terminata.');}
   async read(){this.check();const snap=await getDocFromServer(this.ref);this.check();return snap.exists()?attachmentSettings(snap.data()):null;}
   async configure(value){
-    this.check();if(this.user.uid!==this.space)throw Error('Solo il proprietario configura gli allegati.');
+    this.check();await requireCloudOwner(this.db,this.user,this.space,this.guard);
     const config=attachmentSettings(value);
     return runTransaction(this.db,async tx=>{
       const old=await tx.get(this.ref),backup=await tx.get(doc(this.db,'quadraCloudSpaces',this.space,'backupSettings','current'));this.check();
@@ -20,7 +21,7 @@ export class CloudAttachmentDirectory{
   }
 }
 export class CloudAttachments{
-  constructor({drive,space,config,user,guard=()=>true,authorize=async()=>{}}){Object.assign(this,{drive,space:familyId(space),config:attachmentSettings(config),user,guard,authorize});}
+  constructor({drive,space,config,user,guard=()=>true,authorize=async()=>{},authorizeOwner=async()=>{throw Error('Proprietà archivio non verificata.');}}){Object.assign(this,{drive,space:familyId(space),config:attachmentSettings(config),user,guard,authorize,authorizeOwner});}
   check(){if(!this.guard()||!this.drive.valid()||normalizeInviteEmail(this.drive.identity?.emailAddress)!==normalizeInviteEmail(this.user.email))throw Error('Collega Google Drive con la stessa email di Quadra.');}
   async file(id){
     this.check();if(!isId(id))throw Error('ID Drive non valido.');
@@ -38,7 +39,7 @@ export class CloudAttachments{
     return f;
   }
   async reconcile(emails){
-    this.check();if(this.user.uid!==this.space)throw Error('Solo il proprietario può gestire condivisioni Drive.');
+    this.check();await this.authorizeOwner();this.check();
     const folder=await this.folder({owner:true}),desired=new Set(emails.map(normalizeInviteEmail));
     desired.delete(normalizeInviteEmail(this.user.email));
     const permissions=await this.permissions(folder.id);
