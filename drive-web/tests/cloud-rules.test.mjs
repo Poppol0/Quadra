@@ -110,7 +110,7 @@ test('membership listener detects revocation without changing archive revision',
  }finally{stop?.();}
 });
 
-test('backup configuration and daily reservation are owner-only and immutable',async()=>{
+test('backup configuration changes require owner consent; daily reservations remain immutable',async()=>{
  const {o}=await seed(),m=db('member');
  await service(m,'member').accept(await service(o,'owner').invite('member@example.test','profile'));
  const {CloudBackupCoordinator}=await import('../cloud-backup-coordinator.mjs');
@@ -162,4 +162,29 @@ test('multiple owned spaces isolate records, invitations, settings and membershi
  const backup=new CloudBackupCoordinator({db:o,user:user('owner'),space:second});await backup.configure({account:'drive-owner',folderId:'second-backup',folderName:'Backup secondo'});
  assert.equal((await backup.read()).folderId,'second-backup');
  await api.revoke('member');await assert.rejects(()=>memberArchive.read());assert.deepEqual((await a.read()).state.transactions,s.transactions);
+});
+
+test('owner can replace missing Drive destinations without deleting old data; collaborators cannot',async()=>{
+ const {o,a,s}=await seed(),m=db('member');await service(m,'member').accept(await service(o,'owner').invite('member@example.test','profile'));
+ const {CloudBackupCoordinator}=await import('../cloud-backup-coordinator.mjs');
+ const {CloudAttachmentDirectory}=await import('../cloud-attachment.mjs');
+ const backup=new CloudBackupCoordinator({db:o,user:user('owner'),space:'owner'}),attachment=new CloudAttachmentDirectory({db:o,user:user('owner'),space:'owner'});
+ const config=id=>({account:'drive-owner',folderId:id,folderName:id});
+ const b1=config('backup1'),b2=config('backup2'),a1=config('attach1'),a2=config('attach2');
+ await backup.configure(b1);await attachment.configure(a1);
+ const first=await backup.reserve('2026-12-05',b1,async()=> 'file-one');
+ await assert.rejects(()=>backup.configure(a1,{replaceFolderId:b1.folderId}));
+ await assert.rejects(()=>attachment.configure(b1,{replaceFolderId:a1.folderId}));
+ await assert.rejects(()=>attachment.configure(a2));
+ await assertFails(setDoc(child(o,'attachmentSettings','current'),{...a2,createdAt:serverTimestamp()}));
+ await attachment.configure(a2,{replaceFolderId:a1.folderId});assert.deepEqual(await attachment.history(),[a1]);
+ await backup.configure(b2,{replaceFolderId:b1.folderId});
+ const second=await backup.reserve('2026-12-05',b2,async()=> 'file-two');assert.notEqual(first.fileId,second.fileId);
+ assert.deepEqual(await backup.reserve('2026-12-05',b2,async()=> 'unused'),second);
+ await assert.rejects(()=>backup.reserve('2026-12-05',b1,async()=> 'unused'));
+ await backup.configure(b1,{replaceFolderId:b2.folderId});assert.deepEqual(await backup.reserve('2026-12-05',b1,async()=> 'unused'),first);
+ await assertFails(setDoc(child(m,'backupSettings','current'),{...b2,createdAt:serverTimestamp()}));
+ await assertFails(setDoc(child(m,'attachmentSettings','current'),{...a1,createdAt:serverTimestamp()}));
+ await assertFails(getDoc(child(m,'attachmentFolders','attach1')));
+ assert.deepEqual((await a.read()).state,s);
 });

@@ -1,6 +1,7 @@
 import {initializeApp} from 'firebase/app';
 import {getFirestore} from 'firebase/firestore';
 import {cloudAccess} from './cloud-access.mjs';
+import {verifyCloudFolder} from './cloud-folder-setup.mjs';
 import {CloudArchive} from './cloud-archive.mjs';
 import {CloudSync} from './cloud-sync.mjs';
 import {installPwaUpdates} from './pwa-updates.mjs';
@@ -687,23 +688,28 @@ async function connectCloudBackup(user,s){
   cloudBackupCoordinator=coordinator;
   // Preload GIS; request the OAuth popup directly from a user click.
   if(!backupDrive.tokenReady){await backupDrive.prepareToken();backupStatus('Premi nuovamente Configura / collega Drive per autorizzare.');return;}
-  const identity=await backupDrive.authorize({settings:cloudBackupConfig,guard});
+  if(cloudBackupPromise)throw Error('Attendi il completamento del backup in corso.');
+  const identity=await backupDrive.authorize({guard});
+  if(identity.emailAddress?.toLowerCase()!==user.email?.toLowerCase()){backupDrive.clear();throw Error('Accedi a Drive con la stessa email di Quadra.');}
   const driveFiles=new CloudBackupDrive(backupDrive,guard);
   cloudBackupConfig=await coordinator.read();
   if(!guard())throw Error('Sessione terminata.');
-  if(cloudBackupConfig){
-    if(identity.permissionId!==cloudBackupConfig.account){backupDrive.clear();throw Error('Ricollega l’account Drive associato alla famiglia.');}
-    await driveFiles.privateFolder(cloudBackupConfig.folderId);
-  }else{
-    const choice=await ask('Cartella privata dei backup','I backup contengono i dati finanziari. Crea una nuova cartella privata o seleziona una cartella di tua proprietà, non condivisa e dedicata esclusivamente ai backup di questa famiglia.',[['Annulla',null],['Crea cartella privata','create'],['Scegli cartella','pick']]);
-    if(!choice||!guard())return;
-    let folder;
-    if(choice==='create')folder=await backupDrive.createFolder('Quadra - Backup cloud');
-    else{await backupDrive.prepare();folder=await backupDrive.pick('folder');}
-    if(!folder||!guard())return;
-    const verified=await driveFiles.privateFolder(folder.id);
-    cloudBackupConfig=await coordinator.configure({account:identity.permissionId,folderId:verified.id,folderName:verified.name});
-  }
+  const previous=cloudBackupConfig;
+  const choice=await ask('Cartella privata dei backup',
+    (previous?'Cartella attuale: '+previous.folderName+'. Puoi ricollegarla o scegliere una nuova destinazione. I vecchi backup restano dove sono. ':'')+
+    'Seleziona una cartella privata dedicata o creane una nuova. Chiudi le altre istanze di Quadra prima di cambiare cartella.',
+    [['Annulla',null],...(previous?[['Ricollega cartella attuale','current']]:[]),['Crea cartella privata','create'],['Scegli cartella','pick']]);
+  if(!choice||!guard())return;
+  let folder;
+  if(choice==='current')folder={id:previous.folderId};
+  else if(choice==='create')folder=await backupDrive.createFolder(previous||s.spaceId!==user.uid?'Quadra - Backup cloud - '+cloudSession.label:'Quadra - Backup cloud');
+  else{await backupDrive.prepare();folder=await backupDrive.pick('folder');}
+  if(!folder||!guard())return;
+  if(previous&&folder.id!==previous.folderId&&!(await ask('Cambiare cartella backup?','I prossimi backup saranno salvati nella nuova cartella. Nessuna copia precedente viene spostata o cancellata.',[['No',false],['Sì',true]])))return;
+  if(!guard()||cloudBackupPromise)throw Error('Operazione in corso o sessione terminata.');
+  if(cloudFilesConfig?.folderId===folder.id)throw Error('La cartella backup deve restare separata dagli allegati.');
+  const verified=await verifyCloudFolder(backupDrive,{folderId:folder.id,space:s.spaceId,kind:'backup',current:previous,guard});
+  cloudBackupConfig=await coordinator.configure({account:identity.permissionId,folderId:verified.id,folderName:verified.name},{replaceFolderId:previous?.folderId});
   if(!guard())return;
   cloudBackupView.folderName=cloudBackupConfig.folderName;
   backupDrive.onClear=()=>removeDriveSession(sessionStorage,backupNamespace());
@@ -712,7 +718,7 @@ async function connectCloudBackup(user,s){
   cloudBackupAttemptDay=null;
   backupStatus('Drive privato collegato.');
   try{backupQuota(await driveFiles.quota());}catch(_){}
-  void automaticCloudBackup();
+  setTimeout(()=>void automaticCloudBackup(),0);
 }
 async function runCloudBackup(automatic){
   if(!backupConnected())throw Error('Collega il Drive privato del proprietario nelle Impostazioni.');
@@ -741,7 +747,7 @@ async function runCloudBackup(automatic){
   finally{if(cloudBackupPromise===promise)cloudBackupPromise=null;}
 }
 async function automaticCloudBackup(){
-  if(pwaUpdates?.applying||!backupOwner()||!cloudBackupConfig)return;
+  if(pwaUpdates?.applying||handlingAccount||!backupOwner()||!cloudBackupConfig)return;
   if(!backupConnected()){if(backupDrive.token)backupStatus('Autorizzazione Drive scaduta: ricollega per il backup giornaliero.');return;}
   const day=backupDay();if(cloudBackupLastDay===day||cloudBackupAttemptDay===day||cloudBackupPromise)return;
   cloudBackupAttemptDay=day;
@@ -751,10 +757,10 @@ function filesStatus(text){cloudFilesView.status=text;refreshIndicators();}
 function filesGuard(){return opened&&activeSettings?.mode==='cloud'&&window.QuadraAccountGuard?.()===true;}
 function filesNamespace(){return window.QuadraAccountNamespace+':cloud-files';}
 function filesConnected(){return filesGuard()&&cloudFilesConfig&&attachmentDrive.valid()&&attachmentDrive.identity?.emailAddress?.toLowerCase()===activeUser.email?.toLowerCase();}
-function filesService(){
+function filesService(selectedConfig=cloudFilesConfig){
   if(!filesConnected())throw Error('Collega il Drive degli allegati nelle Impostazioni.');
   const stamp=epoch,user=activeUser,archive=engine.archive;
-  return new CloudAttachments({drive:attachmentDrive,space:activeSettings.spaceId,config:cloudFilesConfig,user,guard:()=>current(user,stamp)&&filesGuard(),authorize:async()=>{if(!await archive.head())throw Error('Archivio non autorizzato.');},authorizeOwner:async()=>{if(!await verifyResetOwner(user,activeSettings,{fresh:true}))throw Error('Solo il proprietario può gestire gli allegati.');}});
+  return new CloudAttachments({drive:attachmentDrive,space:activeSettings.spaceId,config:selectedConfig,user,guard:()=>current(user,stamp)&&filesGuard(),authorizeUpload:async()=>{const live=await cloudFilesDirectory.read();if(live?.folderId!==selectedConfig.folderId)throw Error('Cartella allegati cambiata: ricollega Drive.');},authorize:async()=>{if(!await archive.head())throw Error('Archivio non autorizzato.');},authorizeOwner:async()=>{if(!await verifyResetOwner(user,activeSettings,{fresh:true}))throw Error('Solo il proprietario può gestire gli allegati.');}});
 }
 async function loadCloudFiles(user,s,stamp){
   cloudFilesDirectory=new CloudAttachmentDirectory({db:getFirestore(firebaseApp),user,space:s.spaceId,guard:()=>current(user,stamp)});
@@ -778,15 +784,29 @@ async function connectCloudFiles(user,s){
   const identity=await attachmentDrive.authorize({guard});
   if(identity.emailAddress?.toLowerCase()!==user.email?.toLowerCase()){attachmentDrive.clear();throw Error('Accedi a Drive con la stessa email di Quadra.');}
   cloudFilesConfig=await cloudFilesDirectory.read();if(!guard())return;
-  if(!cloudFilesConfig){
-    if(!owner)throw Error('Il proprietario deve prima creare la cartella allegati.');
-    if(!await ask('Creare la cartella allegati?','Quadra crea una nuova cartella dedicata nel tuo Drive. I documenti saranno cifrati e non saranno accessibili tramite link pubblici.',[['Annulla',false],['Crea cartella',true]]))return;
+  if(owner){
+    const previous=cloudFilesConfig;
+    const choice=await ask(previous?'Cartella allegati':'Creare la cartella allegati?',
+      (previous?'Cartella attuale: '+previous.folderName+'. Ricollegala o seleziona una destinazione nuova. I riferimenti ai documenti precedenti saranno conservati. ':'')+
+      'Usa una cartella dedicata di tua proprietà. I nuovi documenti saranno cifrati; la cartella verrà condivisa solo con i collaboratori autorizzati.',
+      [['Annulla',null],...(previous?[['Ricollega cartella attuale','current']]:[]),['Crea cartella','create'],['Scegli cartella','pick']]);
+    if(!choice||!guard())return;
+    let folder;
+    if(choice==='current')folder={id:previous.folderId};
+    else if(choice==='create')folder=await attachmentDrive.createFolder(previous||s.spaceId!==user.uid?'Quadra - Allegati cloud - '+cloudSession.label:'Quadra - Allegati cloud');
+    else{await attachmentDrive.prepare();folder=await attachmentDrive.pick('folder');}
+    if(!folder||!guard())return;
+    if(previous&&folder.id!==previous.folderId){
+      if(pendingDocument||window.QuadraPendingOperations?.())throw Error('Attendi il completamento delle operazioni sugli allegati.');
+      if(!await ask('Cambiare cartella allegati?','I nuovi allegati andranno nella nuova cartella. I precedenti rimarranno nella cartella originale e potranno essere aperti soltanto se ancora disponibili. Nessun documento viene cancellato o recuperato automaticamente.',[['No',false],['Sì',true]]))return;
+    }
     if(!guard())return;
-    const folder=await attachmentDrive.createFolder('Quadra - Allegati cloud');
-    // Prevent editors of the dedicated folder from changing its sharing settings.
+    if(cloudBackupConfig?.folderId===folder.id)throw Error('La cartella allegati deve restare separata dai backup.');
+    const verified=await verifyCloudFolder(attachmentDrive,{folderId:folder.id,space:s.spaceId,kind:'attachment',current:previous,guard});
     await attachmentDrive.json('files/'+encodeURIComponent(folder.id)+'?fields=id,writersCanShare',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({writersCanShare:false})});
-    cloudFilesConfig=await cloudFilesDirectory.configure({folderId:folder.id,folderName:folder.name,account:identity.permissionId});
-  }else if(!owner){
+    cloudFilesConfig=await cloudFilesDirectory.configure({folderId:verified.id,folderName:verified.name,account:identity.permissionId},{replaceFolderId:previous?.folderId});
+  }else{
+    if(!cloudFilesConfig)throw Error('Il proprietario deve prima creare la cartella allegati.');
     // Reuse an existing drive.file authorization when possible. A new
     // collaborator may still need Picker to grant access to this folder.
     try{await filesService().folder();}
@@ -813,7 +833,14 @@ async function connectCloudFiles(user,s){
 async function shareCloudFiles(user){
   if(cloudSession.role!=='owner')throw Error('Solo il proprietario gestisce gli accessi.');
   const stamp=epoch,api=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp),activeSettings.spaceId),service=filesService();
-  const {members}=await api.list();const count=await service.reconcile(members.map(m=>m.email));
+  const {members}=await api.list(),emails=members.map(m=>m.email);
+  const history=await cloudFilesDirectory.history(),failures=[];
+  let count=0;
+  for(const entry of [cloudFilesConfig,...history.filter(x=>x.folderId!==cloudFilesConfig.folderId)]){
+    try{const n=await filesService(entry).reconcile(emails);if(entry.folderId===cloudFilesConfig.folderId)count=n;}
+    catch(e){failures.push(entry.folderName+': '+errText(e));}
+  }
+  if(failures.length)throw Error('Condivisioni Drive da verificare: '+failures.join(' · '));
   filesStatus('Condivisioni Drive verificate: '+count+' collaboratori.');
 }
 async function openCloudDocument(id){
