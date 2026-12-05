@@ -84,14 +84,13 @@ function busyUI(fn){
 }
 function renderDeviceReset(){
   root.innerHTML=baseHTML('QUADRA','Riparti da zero su questo dispositivo',
-    '<p>Usa questa funzione soltanto dopo aver eliminato gli archivi di prova da Firebase e Google Drive. Chiudi tutte le altre finestre di Quadra, incluse le PWA.</p><p>Verranno rimossi gli archivi locali di Quadra, le copie di recupero, i profili, le preferenze e la sessione su questo dispositivo. Anche le modifiche locali non sincronizzate andranno perse. Questa operazione è irreversibile.</p><p class="welcome-note">Non elimina i dati sul server, gli account Firebase o i file Drive. Non rimuove la PWA installata.</p><form class="welcome-actions" data-device-reset-form><label>Scrivi AZZERA per confermare<input name="confirmation" autocomplete="off" required></label><button class="btn primary" type="submit">Azzera dati locali e riparti</button><a class="btn" href="'+path+'/">Annulla</a></form>');
+    '<p>Esci da Quadra e ripeti la configurazione iniziale: accesso, scelta dell’archivio e del profilo. Chiudi prima le altre finestre di Quadra e completa eventuali sincronizzazioni.</p><p>Verranno dimenticate soltanto le scelte di accesso e configurazione memorizzate su questo dispositivo.</p><p class="welcome-note">Movimenti, copie locali, account, inviti, autorizzazioni familiari, allegati e backup non vengono eliminati. Potrai scegliere nuovamente il tuo archivio esistente e gestire gli inviti dalle Impostazioni.</p><form class="welcome-actions" data-device-reset-form><button class="btn primary" type="submit">Esci e ricomincia</button><a class="btn" href="'+path+'/">Annulla</a></form>');
   const form=root.querySelector('[data-device-reset-form]');
   form.onsubmit=e=>{
     e.preventDefault();
     if(loading)return;
-    if(form.elements.confirmation.value.trim()!=='AZZERA'){message('Scrivi AZZERA per confermare.');return;}
     void busyUI(async()=>{
-      await resetQuadraDevice({factory:indexedDB,local:localStorage,session:sessionStorage,disconnect:async()=>{await auth.authStateReady();await logout();}});
+      await resetQuadraDevice({local:localStorage,session:sessionStorage,disconnect:async()=>{await auth.authStateReady();await logout();}});
       location.replace(path+'/');
     })(e);
   };
@@ -893,7 +892,7 @@ function installControls(user,s){
       }else if(cmd==='family-access'){
         await cloudMembersDialog(user);
       }else if(cmd==='device-reset'){
-        if(syncBusy||pendingSerial||cloudBackupPromise||pendingDocument||window.QuadraPendingOperations?.()||document.querySelector('.modal-backdrop'))throw Error('Attendi il completamento delle operazioni e chiudi le finestre di modifica.');
+        if(syncBusy||pendingSerial||dirty||timer||autoQueued||cloudBackupPromise||pendingDocument||window.QuadraPendingOperations?.()||document.querySelector('.modal-backdrop'))throw Error('Attendi il completamento delle operazioni e chiudi le finestre di modifica.');
         location.assign(resetUrl);
       }else if(cmd==='profile'){
         localStorage.removeItem(profileKey(window.QuadraAccountNamespace));location.reload();

@@ -1,31 +1,23 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {isQuadraDatabase,isQuadraPreference,resetQuadraDevice} from './reset-device.mjs';
+import {isQuadraPreference,resetQuadraDevice} from './reset-device.mjs';
 function storage(values){
  const m=new Map(Object.entries(values));return {get length(){return m.size;},key:i=>[...m.keys()][i],removeItem:k=>m.delete(k),setItem:(k,v)=>m.set(k,v),getItem:k=>m.get(k)??null};
 }
-test('reset recognizes only Quadra-owned data and preserves auth SDK storage',()=>{
- assert.ok(isQuadraDatabase('quadra-account-test'));assert.ok(isQuadraDatabase('quadra-online'));
- assert.equal(isQuadraDatabase('firebaseLocalStorageDb'),false);
- for(const key of ['quadra-theme','quadra-account-v1:x','nido-theme','%5B%22x%22%5D:quadra-notify-local-v1','%5B%22x%22%5D:quadra-notified-2026-12-05-7'])assert.ok(isQuadraPreference(key),key);
- assert.equal(isQuadraPreference('unrelated'),false);
+test('reset recognizes only login and onboarding preferences',()=>{
+ for(const key of ['quadra-account-v1:x','quadra-account-v1:x:setup-v2','quadra-profile-v1:x','quadra-drive-tab-v1:x','quadra-remember-device-v1','quadra-drive-setup-v1','quadra-drive-logout-v1'])assert.ok(isQuadraPreference(key),key);
+ for(const key of ['quadra-theme','quadra-notify-local-v1','quadra-notified-2026-12-05-7','quadra-other-data','nido-theme','unrelated','firebase:authUser:x'])assert.equal(isQuadraPreference(key),false,key);
 });
-test('disconnect before deleting, verify all known copies removed, keep unrelated data',async()=>{
- const names=new Set(['quadra-account-test','quadra-online','firebaseLocalStorageDb']);
+test('sign out before resetting config; no database access or deletion',async()=>{
+ const local=storage({'quadra-account-v1:x':'cloud','quadra-profile-v1:x':'profile','quadra-theme':'dark','unrelated':'keep'}),session=storage({'quadra-drive-tab-v1:x':'token','quadra-drive-setup-v1':'draft'});
  let disconnected=false;
- const factory={databases:async()=>[...names].map(name=>({name})),deleteDatabase(name){
-  assert.ok(disconnected);const req={};queueMicrotask(()=>{names.delete(name);req.onsuccess();});return req;
- }};
- const local=storage({'quadra-theme':'dark','unrelated':'keep'}),session=storage({'quadra-drive-tab-v1:x':'token'});
- assert.equal(await resetQuadraDevice({factory,local,session,disconnect:async()=>{disconnected=true;}}),2);
- assert.deepEqual([...names],['firebaseLocalStorageDb']);
- assert.equal(local.getItem('quadra-theme'),null);assert.equal(local.getItem('unrelated'),'keep');assert.equal(local.getItem('quadra-drive-logout-v1'),'1');assert.equal(session.length,0);
+ await resetQuadraDevice({local,session,disconnect:async()=>{assert.equal(local.getItem('quadra-account-v1:x'),'cloud');disconnected=true;}});
+ assert.ok(disconnected);
+ assert.equal(local.getItem('quadra-account-v1:x'),null);assert.equal(local.getItem('quadra-profile-v1:x'),null);
+ assert.equal(local.getItem('quadra-theme'),'dark');assert.equal(local.getItem('unrelated'),'keep');assert.equal(local.getItem('quadra-drive-logout-v1'),'1');assert.equal(session.length,0);
 });
-test('unsupported enumeration aborts before disconnect or deletion',async()=>{
- let disconnected=false;await assert.rejects(()=>resetQuadraDevice({factory:{},local:storage({}),session:storage({}),disconnect:async()=>{disconnected=true;}}),/non permette/);assert.equal(disconnected,false);
-});
-test('blocked deletion reports failure and keeps preferences for retry',async()=>{
- const local=storage({'quadra-theme':'dark'}),factory={databases:async()=>[{name:'quadra-account-test'}],deleteDatabase(){const req={};queueMicrotask(()=>req.onblocked());return req;}};
- await assert.rejects(()=>resetQuadraDevice({factory,local,session:storage({}),disconnect:async()=>{}}),/Chiudila/);
- assert.equal(local.getItem('quadra-theme'),'dark');
+test('failed sign out leaves preferences intact',async()=>{
+ const local=storage({'quadra-account-v1:x':'cloud'}),session=storage({});
+ await assert.rejects(()=>resetQuadraDevice({local,session,disconnect:async()=>{throw Error('signout failed');}}),/signout failed/);
+ assert.equal(local.getItem('quadra-account-v1:x'),'cloud');
 });
