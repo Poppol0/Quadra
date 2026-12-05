@@ -4,6 +4,7 @@ import {cloudAccess} from './cloud-access.mjs';
 import {CloudArchive} from './cloud-archive.mjs';
 import {CloudSync} from './cloud-sync.mjs';
 import {installPwaUpdates} from './pwa-updates.mjs';
+import {resetQuadraDevice} from './reset-device.mjs';
 import {CloudAttachmentDirectory,CloudAttachments} from './cloud-attachment.mjs';
 import {cloudDocuments,portableState} from './cloud-attachment-model.mjs';
 import {CloudBackupCoordinator} from './cloud-backup-coordinator.mjs';
@@ -45,6 +46,8 @@ const longDrive=createLongDriveClient(window.fetch.bind(window));
 const rememberKey='quadra-remember-device-v1',setupKey='quadra-drive-setup-v1';
 const rememberDevice=()=>localStorage.getItem(rememberKey)!=='0';
 let renewal=null,renewAfter=0,longConnected=false,longEnabled=false,activeProfile=null;
+const resetRequested=new URL(location.href).searchParams.get('riparti')==='1';
+const resetUrl=path+'/index.html?riparti=1';
 const callbackResult=new URL(location.href).searchParams.get('drive');
 if(callbackResult){const u=new URL(location.href);u.searchParams.delete('drive');history.replaceState(null,'',u.href);}
 async function logout(){if(auth.currentUser)writeDraft(localStorage,config.projectId,auth.currentUser.uid,null);sessionStorage.removeItem(setupKey);drive.clear();backupDrive.clear();attachmentDrive.clear();clearDriveSessions(sessionStorage);localStorage.setItem('quadra-drive-logout-v1','1');await longDrive.forget();await signOut(auth);}
@@ -79,11 +82,25 @@ function busyUI(fn){
     try{await fn(e);}catch(err){failure(err);}finally{loading=false;target?.removeAttribute?.('aria-busy');controls.forEach(el=>{if(el.isConnected)el.disabled=false;});}
   };
 }
+function renderDeviceReset(){
+  root.innerHTML=baseHTML('QUADRA','Riparti da zero su questo dispositivo',
+    '<p>Usa questa funzione soltanto dopo aver eliminato gli archivi di prova da Firebase e Google Drive. Chiudi tutte le altre finestre di Quadra, incluse le PWA.</p><p>Verranno rimossi gli archivi locali di Quadra, le copie di recupero, i profili, le preferenze e la sessione su questo dispositivo. Anche le modifiche locali non sincronizzate andranno perse. Questa operazione è irreversibile.</p><p class="welcome-note">Non elimina i dati sul server, gli account Firebase o i file Drive. Non rimuove la PWA installata.</p><form class="welcome-actions" data-device-reset-form><label>Scrivi AZZERA per confermare<input name="confirmation" autocomplete="off" required></label><button class="btn primary" type="submit">Azzera dati locali e riparti</button><a class="btn" href="'+path+'/">Annulla</a></form>');
+  const form=root.querySelector('[data-device-reset-form]');
+  form.onsubmit=e=>{
+    e.preventDefault();
+    if(loading)return;
+    if(form.elements.confirmation.value.trim()!=='AZZERA'){message('Scrivi AZZERA per confermare.');return;}
+    void busyUI(async()=>{
+      await resetQuadraDevice({factory:indexedDB,local:localStorage,session:sessionStorage,disconnect:async()=>{await auth.authStateReady();await logout();}});
+      location.replace(path+'/');
+    })(e);
+  };
+}
 function login(){
   freshLogin=true;
   opened=false;uid=null;activeUser=null;drive.clear();clearDriveSessions(sessionStorage);
   root.innerHTML=baseHTML('PASSAGGIO 1 DI 4','Accedi al tuo spazio',
-    '<p>Accedi con Google oppure con email e password. Poi scegli dove conservare i tuoi conti.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><label class="account-check"><input type="checkbox" name="remember" checked> Rimani connesso su questo dispositivo</label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button></form><p class="welcome-note">Quadra 1.0 · Archivio familiare personale.</p>');
+    '<p>Accedi con Google oppure con email e password. Poi scegli dove conservare i tuoi conti.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><label class="account-check"><input type="checkbox" name="remember" checked> Rimani connesso su questo dispositivo</label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button></form><p class="welcome-note">Quadra 1.0 · Archivio familiare personale.</p><p class="welcome-note"><a href="'+resetUrl+'">Riparti da zero su questo dispositivo</a></p>');
   const form=root.querySelector('form'),email=()=>form.elements.email.value.trim(),password=()=>form.elements.password.value;
   form.onsubmit=e=>{e.preventDefault();void busyUI(async()=>{await setRemember(form.elements.remember.checked);await signInWithEmailAndPassword(auth,email(),password());})(e);};
   button('create',()=>{if(!loading)register(email(),form.elements.remember.checked);});
@@ -836,7 +853,7 @@ function installControls(user,s){
   statusObserver.observe(root,{childList:true,subtree:true});
   document.addEventListener('click',async e=>{
     const el=e.target.closest('button');if(!el||handlingAccount||pwaUpdates?.applying)return;
-    let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile','family-access','cloud-backup-connect','cloud-backup-now','cloud-files-connect','cloud-files-share'].find(k=>el.hasAttribute('data-account-'+k));
+    let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile','family-access','cloud-backup-connect','cloud-backup-now','cloud-files-connect','cloud-files-share','device-reset'].find(k=>el.hasAttribute('data-account-'+k));
     if(el.hasAttribute('data-account-drive'))cmd=s.mode==='cloud'||driveConnected()?'sync':'connect';
     if(!cmd)return;
     if(syncBusy&&(cmd==='sync'||cmd==='connect'))return;
@@ -875,6 +892,9 @@ function installControls(user,s){
         await runCloudBackup(false);notify('Backup JSON verificato.');
       }else if(cmd==='family-access'){
         await cloudMembersDialog(user);
+      }else if(cmd==='device-reset'){
+        if(syncBusy||pendingSerial||cloudBackupPromise||pendingDocument||window.QuadraPendingOperations?.()||document.querySelector('.modal-backdrop'))throw Error('Attendi il completamento delle operazioni e chiudi le finestre di modifica.');
+        location.assign(resetUrl);
       }else if(cmd==='profile'){
         localStorage.removeItem(profileKey(window.QuadraAccountNamespace));location.reload();
       }else if(cmd==='backup'){await window.QuadraDriveBackup();notify('Backup Drive completato.');}
@@ -1043,6 +1063,7 @@ function fatal(e){
   document.querySelectorAll('.modal-backdrop').forEach(el=>el.remove());
   const canRejoin=cloudPilot&&!!auth.currentUser?.emailVerified&&(e?.code==='quadra/cloud-access-revoked'||(e?.code==='permission-denied'&&activeSettings?.mode==='cloud'));
   root.innerHTML=baseHTML('QUADRA','Impossibile aprire l’archivio','<p>Le copie esistenti sono conservate. Riprova senza cancellare i dati del browser.</p>'+(canRejoin?'<p class="welcome-note">Se il proprietario ti ha inviato un nuovo codice, accettalo per riattivare l’accesso. Nessun dato del dispositivo verrà cancellato.</p>':'')+'<div class="welcome-actions"><button class="btn primary" data-retry>Riprova</button>'+(canRejoin?'<button class="btn" data-cloud-rejoin>Accetta nuovo invito</button>':'')+'<button class="btn" data-logout>Esci</button></div>');
+  const resetLink=document.createElement('a');resetLink.className='btn';resetLink.href=resetUrl;resetLink.textContent='Riparti da zero su questo dispositivo';root.querySelector('.welcome-actions')?.append(resetLink);
   failure(e);button('retry',()=>location.reload());button('logout',async()=>{await logout();location.reload();});
   if(canRejoin)button('cloud-rejoin',()=>{const user=auth.currentUser;if(!user?.emailVerified)return;saveDraft(user,{mode:'cloud',step:3});location.reload();});
 }
@@ -1067,7 +1088,8 @@ pwaUpdates=installPwaUpdates({workerUrl:path+'/sw.js',scope:path+'/',root,
   canApply:()=>opened&&!loading&&!handlingAccount&&!pendingSerial&&!syncBusy&&!autoQueued&&!timer&&!dirty&&!cloudBackupPromise&&!pendingDocument&&!window.QuadraPendingOperations?.()&&!document.querySelector('.modal-backdrop'),
   onUnlock:()=>{if(dirty)armSync();}
 });
-auth.authStateReady().then(async()=>{
+if(resetRequested)renderDeviceReset();
+else auth.authStateReady().then(async()=>{
   if(mode==='redirect'){try{if(await getRedirectResult(auth))freshLogin=true;}catch(e){redirectError=e;}}
 
   onAuthStateChanged(auth,async user=>{

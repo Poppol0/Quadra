@@ -293,6 +293,29 @@ try{
  await member.locator('[data-account-cloud-files-connect]').click();
  await member.locator('[data-cloud-files-status]').getByText('Drive allegati collegato.',{exact:true}).waitFor();
  console.log('PASS: new invitation after revocation, preserved archive and restored Drive sharing');
+ // Device reset requires typed confirmation, signs out and removes only
+ // Quadra's browser copies. Server data must be unchanged.
+ await owner.evaluate(()=>localStorage.setItem('unrelated-fixture','keep'));
+ const beforeReset=await current(member);
+ await owner.goto(origin+'/?riparti=1');
+ await owner.getByRole('heading',{name:'Riparti da zero su questo dispositivo'}).waitFor();
+ const resetForm=owner.locator('[data-device-reset-form]');
+ await resetForm.locator('input').fill('NO');
+ await resetForm.locator('button[type=submit]').click();
+ await owner.getByText('Scrivi AZZERA per confermare.',{exact:true}).waitFor();
+ assert.ok(await owner.evaluate(async()=> (await indexedDB.databases()).some(x=>x.name?.startsWith('quadra-account-'))));
+ await resetForm.locator('input').fill('AZZERA');
+ await resetForm.locator('button[type=submit]').click();
+ await owner.locator('#account-login').waitFor();
+ assert.equal(await owner.evaluate(async()=> (await indexedDB.databases()).some(x=>x.name?.startsWith('quadra-account-'))),false);
+ assert.equal(await owner.evaluate(()=>localStorage.getItem('unrelated-fixture')),'keep');
+ assert.equal(await owner.evaluate(()=>Object.keys(localStorage).some(x=>x.startsWith('quadra-account-v1:')||x.startsWith('quadra-profile-v1:'))),false);
+ await owner.locator('#account-login input[name=email]').fill(ownerEmail);
+ await owner.locator('#account-login input[name=password]').fill(password);
+ await owner.locator('#account-login button[type=submit]').click();
+ await owner.locator('#storage-choice').waitFor();
+ assert.deepEqual((await current(member)).state,beforeReset.state);
+ console.log('PASS: explicit device reset, local copies and preferences removed, cloud preserved, fresh login');
  console.log('Cloud browser end-to-end test passed in local emulators.');
 }catch(e){
  for(const [name,page] of [['owner',owner],['member',member]])if(page){
