@@ -28,7 +28,7 @@ const mode=googleMode({protocol:location.protocol,hostname:location.hostname,sea
 const firebaseApp=initializeApp(googleAuthConfig(config,mode));
 const auth=getAuth(firebaseApp),root=document.getElementById('app'),drive=new Drive(driveConfig);
 // Cloud pilot is only exposed by the isolated Beta build.
-const cloudPilot=path==='/beta';
+const cloudPilot=path==='/beta'||__QUADRA_RELEASE__;
 let cloudSession=null,cloudUnwatch=null;
 const backupDrive=new Drive(driveConfig),attachmentDrive=new Drive(driveConfig);
 let cloudFilesConfig=null,cloudFilesDirectory=null;
@@ -81,7 +81,7 @@ function login(){
   freshLogin=true;
   opened=false;uid=null;activeUser=null;drive.clear();clearDriveSessions(sessionStorage);
   root.innerHTML=baseHTML('PASSAGGIO 1 DI 4','Accedi al tuo spazio',
-    '<p>Accedi con Google oppure con email e password. Poi scegli dove conservare i tuoi conti.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><label class="account-check"><input type="checkbox" name="remember" checked> Rimani connesso su questo dispositivo</label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button></form><p class="welcome-note">Quadra è in collaudo. Utilizza solo dati fittizi.</p>');
+    '<p>Accedi con Google oppure con email e password. Poi scegli dove conservare i tuoi conti.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><label class="account-check"><input type="checkbox" name="remember" checked> Rimani connesso su questo dispositivo</label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button></form><p class="welcome-note">Quadra 1.0 · Archivio familiare personale.</p>');
   const form=root.querySelector('form'),email=()=>form.elements.email.value.trim(),password=()=>form.elements.password.value;
   form.onsubmit=e=>{e.preventDefault();void busyUI(async()=>{await setRemember(form.elements.remember.checked);await signInWithEmailAndPassword(auth,email(),password());})(e);};
   button('create',()=>{if(!loading)register(email(),form.elements.remember.checked);});
@@ -123,9 +123,9 @@ function chooseStorage(user,old=null){
   configuring=true;
   const draft=draftFor(user);
   root.innerHTML=baseHTML('PASSAGGIO 2 DI 4','Dove vuoi conservare i dati?',
-    '<p>Scegli dove salvare il tuo archivio. Quadra verificherà se esiste già nel passaggio successivo.</p><form class="welcome-actions" id="storage-choice"><fieldset class="storage-options"><legend class="setup-sr">Modalità di archiviazione</legend><label class="storage-option"><input type="radio" name="storage" value="drive"><span><strong>Google Drive</strong><small>Accedi ai tuoi conti da più dispositivi.</small></span></label><label class="storage-option"><input type="radio" name="storage" value="local"><span><strong>Browser / dispositivo</strong><small>Conserva i dati sul dispositivo, senza sincronizzazione cloud.</small></span></label>'+(cloudPilot?'<label class="storage-option"><input type="radio" name="storage" value="cloud"><span><strong>Archivio familiare cloud (Beta)</strong><small>Collaudo multiutente: usa solo dati fittizi, senza allegati.</small></span></label>':'<label class="storage-option storage-unavailable"><input type="radio" name="storage" value="db" disabled><span><strong>Database cloud</strong><small>In preparazione</small></span></label>')+'</fieldset><button type="submit" class="btn primary">Continua</button><button type="button" class="btn ghost" data-logout>Esci</button></form>');
+    '<p>Scegli dove salvare il tuo archivio. Quadra verificherà se esiste già nel passaggio successivo.</p><form class="welcome-actions" id="storage-choice"><fieldset class="storage-options"><legend class="setup-sr">Modalità di archiviazione</legend><label class="storage-option"><input type="radio" name="storage" value="drive"><span><strong>Google Drive</strong><small>Accedi ai tuoi conti da più dispositivi.</small></span></label><label class="storage-option"><input type="radio" name="storage" value="local"><span><strong>Browser / dispositivo</strong><small>Conserva i dati sul dispositivo, senza sincronizzazione cloud.</small></span></label>'+(cloudPilot?'<label class="storage-option"><input type="radio" name="storage" value="cloud"><span><strong>Archivio familiare cloud</strong><small>Dati sincronizzati tra i familiari; allegati e backup su Google Drive.</small></span></label>':'<label class="storage-option storage-unavailable"><input type="radio" name="storage" value="db" disabled><span><strong>Database cloud</strong><small>In preparazione</small></span></label>')+'</fieldset><button type="submit" class="btn primary">Continua</button><button type="button" class="btn ghost" data-logout>Esci</button></form>');
   const form=root.querySelector('form');
-  const selected=draft?.mode||(old?.mode==='cloud'&&cloudPilot?'cloud':old?.mode==='local'||old?.mode==='folder'?'local':'drive');
+  const selected=draft?.mode||(old?.mode==='cloud'&&cloudPilot?'cloud':old?.mode==='local'||old?.mode==='folder'?'local':old?.mode==='drive'?'drive':'cloud');
   form.elements.storage.value=selected;
   form.onchange=()=>{const mode=form.elements.storage.value;if(['drive','local',...(cloudPilot?['cloud']:[])].includes(mode))saveDraft(user,{...(draftFor(user)?.mode===mode?draftFor(user):{}),mode,step:2});};
   form.onsubmit=e=>{
@@ -142,7 +142,7 @@ async function cloudWizard(user,old=null){
   const stamp=epoch,guard=()=>current(user,stamp),api=cloudAccess(getFirestore(firebaseApp),user,guard);
   configuring=true;
   root.innerHTML=baseHTML('PASSAGGIO 3 DI 4','Archivio familiare cloud',
-    '<p>Anteprima multiutente: usa un nuovo archivio di prova, con movimenti fittizi e senza documenti. Gli archivi Drive e locali non vengono importati o modificati.</p><div class="welcome-actions"><p data-cloud-status role="status">Verifica spazi disponibili…</p><div data-cloud-spaces></div><form data-cloud-create><label>Nome nuovo spazio<input name="label" maxlength="80" required></label><button class="btn primary" type="submit">Crea spazio di prova</button></form><form data-cloud-join><label>Codice invito<input name="invite" autocomplete="off" required maxlength="200"></label><button class="btn" type="submit">Accetta invito</button></form><button class="btn ghost" data-back>Indietro</button><button class="btn ghost" data-logout>Esci</button></div>');
+    '<p>Apri il tuo archivio familiare oppure accetta un invito. I dati sono sincronizzati con Firestore; gli allegati e le copie di sicurezza possono essere collegati a Google Drive nelle Impostazioni. Gli altri archivi non vengono importati o modificati.</p><div class="welcome-actions"><p data-cloud-status role="status">Verifica spazi disponibili…</p><div data-cloud-spaces></div><form data-cloud-create><label>Nome nuovo spazio<input name="label" maxlength="80" required></label><button class="btn primary" type="submit">Crea spazio familiare</button></form><form data-cloud-join><label>Codice invito<input name="invite" autocomplete="off" required maxlength="200"></label><button class="btn" type="submit">Accetta invito</button></form><button class="btn ghost" data-back>Indietro</button><button class="btn ghost" data-logout>Esci</button></div>');
   const list=root.querySelector('[data-cloud-spaces]'),status=root.querySelector('[data-cloud-status]'),create=root.querySelector('[data-cloud-create]'),join=root.querySelector('[data-cloud-join]');
   const open=(id,acceptedInvite=false)=>openArchive(user,{mode:'cloud',spaceId:id},{connect:true,setup:true,strict:true,acceptedInvite});
   async function refresh(){
@@ -589,7 +589,7 @@ async function cloudMembersDialog(user){
   const box=document.createElement('div');box.className='modal cloud-members-modal';
   box.innerHTML=`
     <header class="cloud-members-header">
-      <div class="cloud-members-heading"><h2>Accessi familiari</h2><span class="cloud-members-tag">Beta</span></div>
+      <div class="cloud-members-heading"><h2>Accessi familiari</h2></div>
       <p>Invita una persona con email verificata e associala a un componente della famiglia.</p>
     </header>
     <section class="cloud-members-section cloud-members-create">
@@ -828,7 +828,7 @@ async function openCloudDocument(id){
 function installControls(user,s){
   window.QuadraDrive={startup:async()=>{},controls:()=>['drive','cloud'].includes(s.mode)?'<button type="button" class="btn sm" data-account-drive>Sincronizza</button>':''};
   window.QuadraLocalFolder={...window.QuadraLocalFolder,persist:async()=>{schedule();},controls:()=>renderAccountPanel(user,s,statusText,activeProfile,cloudSession,cloudBackupView,cloudFilesView)};
-  window.QuadraAccountStorage=()=>({data_dir:s.mode==='cloud'?'Firestore / spazio familiare Beta':s.mode==='drive'?'Google Drive / '+s.data.name+' (copia locale su questo dispositivo)':s.mode==='folder'?s.dataName+' (copia locale nel browser)':'Archivio privato del browser',backup_dir:s.mode==='drive'?'Google Drive / '+s.backup.name:s.mode==='folder'?s.backupName:'Download sul dispositivo',directory_picker_available:false,data_dir_locked:true});
+  window.QuadraAccountStorage=()=>({data_dir:s.mode==='cloud'?'Firestore / spazio familiare':s.mode==='drive'?'Google Drive / '+s.data.name+' (copia locale su questo dispositivo)':s.mode==='folder'?s.dataName+' (copia locale nel browser)':'Archivio privato del browser',backup_dir:s.mode==='drive'?'Google Drive / '+s.backup.name:s.mode==='folder'?s.backupName:'Download sul dispositivo',directory_picker_available:false,data_dir_locked:true});
   window.QuadraDriveBackup=s.mode==='drive'?()=>serial(async()=>{check();const file=await engine.backup();setStatus('Backup Drive verificato: '+file.name);return file.name;}):s.mode==='folder'?()=>serial(async()=>{check();const name=await folderEngine.snapshot('backup');setStatus('Backup verificato: '+name);return name;}):null;
   statusObserver.observe(root,{childList:true,subtree:true});
   let handling=false;
@@ -924,7 +924,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
   const namespace=archiveNamespace(config.projectId,user.uid,s);
   const hadCache=(requireCache||setup||s.mode==='cloud')?await cachedArchiveExists(indexedDB,namespace):false;
   if(s.mode==='cloud'){
-    if(!cloudPilot)throw Error('Archivio cloud disponibile solo nella Beta.');
+    if(!cloudPilot)throw Error('Archivio cloud non disponibile in questa build.');
     const spaces=await cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp)).read();
     cloudSession=spaces.find(x=>x.id===s.spaceId)||null;
     if(!cloudSession)throw Object.assign(Error('Accesso allo spazio familiare non autorizzato.'),{code:'quadra/cloud-access-revoked'});
@@ -951,7 +951,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
       const head=await cloud.head(),base=await store.read('cloud-base');
       if(!head){
         if(base||cloudSession.role!=='owner')throw Error('Archivio cloud non inizializzato o non disponibile.');
-        if(!(await ask('Inizializzare uno spazio di prova?','Usa soltanto dati fittizi. Nessun archivio Drive o locale sarà migrato.',[['Annulla',false],['Crea archivio di prova',true]])))throw Error('Inizializzazione annullata.');
+        if(!(await ask('Inizializzare il tuo archivio familiare?','Verrà creato un archivio familiare vuoto. Nessun archivio Drive o locale sarà migrato.',[['Annulla',false],['Crea archivio familiare',true]])))throw Error('Inizializzazione annullata.');
         await familyWizard(user,stamp);cloudFamilyPrepared=true;
         const result=await engine.sync('initialize');
         if(result.status!=='synced')throw Error('Inizializzazione cloud non riuscita.');
@@ -977,7 +977,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
         const delta=diffCloud(baseline?.state??local.state,value);
         if(cloudSession.role==='editor'&&delta.puts.some(x=>x.row.collection==='members')||cloudSession.role==='editor'&&delta.removes.some(k=>k.startsWith('members~')))throw Error('Solo il proprietario può modificare i componenti.');
       };
-      setStatus('Archivio familiare Beta sincronizzato.');
+      setStatus('Archivio familiare sincronizzato.');
     }else if(s.mode==='drive'){
       rememberDriveSession(user,s);
       engine=new ArchiveSync({drive,store,codec:window.QuadraData,settings:s,guard:()=>current(user,stamp),canApply:()=>!document.querySelector('.modal-backdrop')});

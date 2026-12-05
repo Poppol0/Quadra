@@ -56,9 +56,9 @@ Drive.prototype.pick=async function(kind){
 // Cloud pilot is only exposed by the isolated Beta build.`);
 try{
  await writeFile(source,testSource);
- execFileSync(process.execPath,[resolve(root,'scripts/build_drive_account.mjs'),'--beta'],{cwd:root,stdio:'inherit',env:{...process.env,QUADRA_FIREBASE_API_KEY:cfg.apiKey,QUADRA_FIREBASE_AUTH_DOMAIN:cfg.authDomain,QUADRA_FIREBASE_PROJECT_ID:project,QUADRA_FIREBASE_APP_ID:cfg.appId,QUADRA_DRIVE_CLIENT_ID:'123456789-demo.apps.googleusercontent.com',QUADRA_PICKER_API_KEY:'fake-picker-key',QUADRA_GOOGLE_PROJECT_NUMBER:'123456789'}});
+ execFileSync(process.execPath,[resolve(root,'scripts/build_drive_account.mjs'),'--release'],{cwd:root,stdio:'inherit',env:{...process.env,QUADRA_FIREBASE_API_KEY:cfg.apiKey,QUADRA_FIREBASE_AUTH_DOMAIN:cfg.authDomain,QUADRA_FIREBASE_PROJECT_ID:project,QUADRA_FIREBASE_APP_ID:cfg.appId,QUADRA_DRIVE_CLIENT_ID:'123456789-demo.apps.googleusercontent.com',QUADRA_PICKER_API_KEY:'fake-picker-key',QUADRA_GOOGLE_PROJECT_NUMBER:'123456789'}});
 }finally{await writeFile(source,original);}
-const htmlPath=resolve(webRoot,'beta/index.html');
+const htmlPath=resolve(webRoot,'index.html');
 const html=await readFile(htmlPath,'utf8');
 await writeFile(htmlPath,swap(html,"connect-src 'self' blob:","connect-src 'self' blob: http://127.0.0.1:9099 http://127.0.0.1:8089"));
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml','.woff2':'font/woff2'};
@@ -84,11 +84,11 @@ async function session(email){
  await ctx.route('**/*',route=>{const u=new URL(route.request().url());return u.origin==='https://www.googleapis.com'?mockDrive.route(route):u.protocol==='http:'&&u.hostname==='127.0.0.1'?route.continue():route.abort();});
  const page=await ctx.newPage();page.setDefaultTimeout(30000);
  page.on('pageerror',e=>console.error('Browser error:',e.message));
- await page.goto(origin+'/beta/');
+ await page.goto(origin+'/');
  await page.locator('#account-login input[name=email]').fill(email);
  await page.locator('#account-login input[name=password]').fill(password);
  await page.locator('#account-login button[type=submit]').click();
- await page.locator('label.storage-option').filter({hasText:'Archivio familiare cloud (Beta)'}).click();
+ await page.locator('label.storage-option').filter({hasText:'Archivio familiare cloud'}).click();
  await page.locator('#storage-choice button[type=submit]').click();
  await page.getByText('Non ci sono ancora spazi familiari.',{exact:true}).waitFor();
  return page;
@@ -143,7 +143,7 @@ try{
  owner=await session(ownerEmail);
  await owner.locator('[data-cloud-create] input[name=label]').fill('Famiglia collaudo');
  await owner.locator('[data-cloud-create] button[type=submit]').click();
- await owner.getByRole('button',{name:'Crea archivio di prova',exact:true}).click();
+ await owner.getByRole('button',{name:'Crea archivio familiare',exact:true}).click();
  await owner.locator('#family-setup input[name=member]').first().fill('Proprietario Test');
  await owner.locator('[data-add-person]').click();
  await owner.locator('#family-setup input[name=member]').nth(1).fill('Collaboratore Test');

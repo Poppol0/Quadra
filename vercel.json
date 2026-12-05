@@ -1,7 +1,7 @@
 {
   "framework": null,
   "installCommand": "npm ci --ignore-scripts --prefix online && npm install --prefix drive-web --no-audit --no-fund",
-  "buildCommand": "node scripts/build_drive_account.mjs --beta",
+  "buildCommand": "node scripts/build_drive_account.mjs --release",
   "outputDirectory": "dist/web",
   "headers": [
     {
@@ -105,13 +105,19 @@
       "*": false,
       "feat/drive-account": false,
       "feat/web-pwa": true,
-      "feat/family-access": true
+      "feat/family-access": true,
+      "release/v1.0": true
     }
   },
   "redirects": [
     {
       "source": "/beta",
-      "destination": "/beta/index.html",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/beta/index.html",
+      "destination": "/",
       "permanent": false
     }
   ],
@@ -125,5 +131,5 @@
       "destination": "https://quadra-516113.firebaseapp.com/__/firebase/init.json"
     }
   ],
-  "ignoreCommand": "if [ \"$VERCEL_ENV\" = \"preview\" ] && [ \"$VERCEL_GIT_COMMIT_REF\" != \"feat/family-access\" ]; then exit 0; else exit 1; fi"
+  "ignoreCommand": "if [ \"$VERCEL_ENV\" = \"preview\" ] && [ \"$VERCEL_GIT_COMMIT_REF\" != \"release/v1.0\" ]; then exit 0; else exit 1; fi"
 }
