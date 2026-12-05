@@ -21,6 +21,9 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   runtime=swap(runtime,"          const current = event.target.result || { revision: 0, state: initial, documents: {} };","          if(window.QuadraAccountGuard?.()!==true){store.transaction.abort();return;}\n          const current = event.target.result || { revision: 0, state: initial, documents: {} };");
   runtime=swap(runtime,"  document.addEventListener('DOMContentLoaded', () => {","  const observeDocuments = () => {");
   runtime=swap(runtime,"    hydrateFiles();\n  });\n  window.addEventListener('pagehide'","    hydrateFiles().catch(()=>{});\n  };\n  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',observeDocuments,{once:true});else observeDocuments();\n  window.addEventListener('pagehide'");
+  runtime=swap(runtime,"  window.fetch = async (input, options = {}) => {","  let pendingOperations=0;\n  window.QuadraPendingOperations=()=>pendingOperations;\n  window.fetch = async (input, options = {}) => {");
+  runtime=swap(runtime,"    try {\n      if (url.pathname === '/api/state'","    pendingOperations++;\n    try {\n      if (url.pathname === '/api/state'");
+  runtime=swap(runtime,"    } catch (error) { return json({ error: error.message }, 409); }","    } catch (error) { return json({ error: error.message }, 409); } finally { pendingOperations--; }");
   runtime=swap(runtime,"new URL(typeof input === 'string' ? input : input.url, location.href)","new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)");
   runtime=swap(runtime,"    try {\n      if (url.pathname === '/api/state'","    try {\n      if(window.QuadraAccountGuard?.()!==true)return json({error:'Sessione terminata'},401);\n      if (url.pathname === '/api/state'");
   runtime=swap(runtime,"      if (url.pathname === '/api/state' && method === 'GET')", "      if(window.QuadraCloudPilot && method==='POST' && url.pathname==='/api/archives/restore')return json({error:'Ripristino non disponibile nello spazio cloud Beta'},409);\n      if (url.pathname === '/api/state' && method === 'GET')");
@@ -68,6 +71,7 @@ export function makeWorker(shell,version,prefix=''){
   const family=prefix?'quadra-beta-shell-':'quadra-account-shell-';
   return "const CACHE="+JSON.stringify(family+version)+"; const SHELL="+JSON.stringify(shell)+"; const PREFIX="+JSON.stringify(prefix)+";\n"+
     "self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(p=>new Request(p,{cache:'reload'}))))));\n"+
+    "self.addEventListener('message',e=>{if(e.data?.type==='QUADRA_ACTIVATE_UPDATE'&&e.source?.url){const u=new URL(e.source.url);if(u.origin===location.origin&&u.pathname.startsWith(PREFIX+'/'))e.waitUntil(self.skipWaiting());}});\n"+
     "self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("+JSON.stringify(family)+")&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));\n"+
     "self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin||!u.pathname.startsWith(PREFIX+'/'))return;const p=e.request.mode==='navigate'?PREFIX+'/index.html':u.pathname;if(!SHELL.includes(p))return;e.respondWith(caches.open(CACHE).then(async c=>(await c.match(p))||fetch(e.request)));});\n";
 }

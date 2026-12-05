@@ -2,7 +2,14 @@
 .welcome-actions input:not([type=checkbox]){width:100%;box-sizing:border-box;min-height:44px;padding:10px 12px;border:1px solid var(--border2);border-radius:10px;background:var(--panel);color:inherit;font:inherit}
 .account-folder{padding:16px;border:1px solid var(--border2);border-radius:14px;display:grid;gap:10px}
 .account-folder p{overflow-wrap:anywhere;margin:0}.account-check{display:flex;align-items:center;gap:10px;font-size:14px}.account-check input{width:18px;height:18px}
-.quadra-update-notice{position:fixed;bottom:0;left:0;right:0;z-index:10000;background:#1d4a35;color:#fff;padding:12px 16px max(12px,env(safe-area-inset-bottom));font-size:14px;text-align:center}
+.quadra-home-update[hidden]{display:none!important}
+.quadra-home-update{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:15px 18px;margin:0 0 18px;border:1px solid var(--border2);background:var(--panel2);border-radius:14px;min-width:0}
+.quadra-update-copy{display:grid;gap:5px;min-width:0}
+.quadra-update-copy strong{font-size:14px;line-height:1.4}
+.quadra-update-copy p{font-size:12px;line-height:1.5;margin:0;color:var(--sub)}
+.quadra-update-copy [data-quadra-update-status]:empty{display:none}
+.quadra-home-update .btn{flex-shrink:0;min-height:42px}
+@media(max-width:600px){.quadra-home-update{align-items:stretch;flex-direction:column}.quadra-home-update .btn{width:100%;min-height:44px}}
 
 .family-setup-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;padding:10px 0}.family-setup-row .btn{width:auto;min-height:44px}.welcome-actions select{width:100%;min-height:44px;border:1px solid var(--border2);border-radius:10px;padding:9px;background:var(--panel);color:inherit}.welcome-actions button:disabled{opacity:.48;cursor:not-allowed}.welcome-card{overflow-wrap:anywhere}@media(max-width:480px){.family-setup-row{grid-template-columns:minmax(0,1fr)}.family-setup-row .btn{width:100%}}
 

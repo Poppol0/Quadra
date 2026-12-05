@@ -3,6 +3,7 @@ import {getFirestore} from 'firebase/firestore';
 import {cloudAccess} from './cloud-access.mjs';
 import {CloudArchive} from './cloud-archive.mjs';
 import {CloudSync} from './cloud-sync.mjs';
+import {installPwaUpdates} from './pwa-updates.mjs';
 import {CloudAttachmentDirectory,CloudAttachments} from './cloud-attachment.mjs';
 import {cloudDocuments,portableState} from './cloud-attachment-model.mjs';
 import {CloudBackupCoordinator} from './cloud-backup-coordinator.mjs';
@@ -37,6 +38,7 @@ let cloudBackupConfig=null,cloudBackupCoordinator=null,cloudBackupPromise=null,c
 let cloudBackupView={status:'Configura una cartella privata per il backup.',folderName:'',quota:''};
 let uid=null,epoch=0,opened=false,loading=false,configuring=false,activeSettings=null,engine=null,store=null,folderEngine=null;
 let queue=Promise.resolve(),timer=null,interval=null,dirty=false,syncBusy=false,autoQueued=false,statusText='Non sincronizzato',activeUser=null;
+let pendingSerial=0,handlingAccount=false,pendingDocument=0,pwaUpdates=null;
 const errText=authError;
 let redirectError=null,freshLogin=false;
 const longDrive=createLongDriveClient(window.fetch.bind(window));
@@ -516,6 +518,7 @@ function confirmation(kind){
 const statuses={'write-busy':'Un altro dispositivo sta aggiornando Drive, oppure un precedente invio non è concluso. Le modifiche locali sono conservate. Riprova Sincronizza.',synced:'Sincronizzato',multiple:'Conflitto: più revisioni su Drive. Nessuna copia è stata eliminata. Esporta i dati e verifica le revisioni.',missing:'Archivio o revisione non più visibile. Nessun dato sovrascritto.',choice:'Copie diverse: premi Sincronizza per scegliere esplicitamente.',new:'Archivio Drive non inizializzato: premi Sincronizza per confermare.', 'remote-pending':'Aggiornamento in attesa: chiudi eventuali finestre di modifica o premi Sincronizza.', 'local-pending':'Modifiche locali in attesa di invio.'};
 const driveConnected=()=>!!(activeSettings?.mode==='drive'&&drive.valid()&&drive.identity?.permissionId===activeSettings.account);
 function refreshIndicators(){
+  pwaUpdates?.render();
   for(const [selector,value] of [['[data-cloud-files-status]',cloudFilesView.status],['[data-cloud-files-folder]',cloudFilesView.folderName||'Da configurare']])for(const n of document.querySelectorAll(selector))if(n.textContent!==value)n.textContent=value;
   for(const [selector,value] of [['[data-cloud-backup-status]',cloudBackupView.status],['[data-cloud-backup-folder]',cloudBackupView.folderName||'Drive privato da configurare'],['[data-cloud-backup-quota]',cloudBackupView.quota]])for(const n of document.querySelectorAll(selector))if(n.textContent!==value)n.textContent=value;
   for(const n of document.querySelectorAll('[data-account-status]'))if(n.textContent!==statusText)n.textContent=statusText;
@@ -528,7 +531,7 @@ function refreshIndicators(){
 }
 function setStatus(text){statusText=text;refreshIndicators();}
 const statusObserver=new MutationObserver(()=>{refreshIndicators();if(dirty&&!timer&&!autoQueued&&!document.querySelector('.modal-backdrop'))armSync();});
-function serial(fn){const next=queue.catch(()=>{}).then(fn);queue=next.catch(()=>{});return next;}
+function serial(fn){pendingSerial++;const next=queue.catch(()=>{}).then(fn).finally(()=>{pendingSerial--;});queue=next.catch(()=>{});return next;}
 function sync(mode='manual'){
   return serial(async()=>{
     if(!engine)return {status:'local'};
@@ -557,17 +560,17 @@ function sync(mode='manual'){
 // A committed mutation requests a sync; never periodically poll Drive.
 // A short debounce coalesces related writes (e.g. transaction plus receipt).
 function requestAuto(){
-  if(!opened||!engine||!activeSettings?.auto||!navigator.onLine||autoQueued||document.querySelector('.modal-backdrop'))return;
+  if(pwaUpdates?.applying||!opened||!engine||!activeSettings?.auto||!navigator.onLine||autoQueued||document.querySelector('.modal-backdrop'))return;
   autoQueued=true;dirty=false;
   void sync('auto').then(result=>{if(result.status==='remote-pending')dirty=true;}).finally(()=>{autoQueued=false;if(dirty)armSync();});
 }
 function armSync(){
-  clearTimeout(timer);
-  if(!opened||autoQueued||!navigator.onLine||document.querySelector('.modal-backdrop'))return;
+  clearTimeout(timer);timer=null;
+  if(pwaUpdates?.applying||!opened||autoQueued||!navigator.onLine||document.querySelector('.modal-backdrop'))return;
   timer=setTimeout(()=>{timer=null;requestAuto();},350);
 }
 function schedule(){
-  if(folderEngine){clearTimeout(timer);timer=setTimeout(()=>{void flushFolder();},350);setStatus('Dati salvati nel browser; copia in cartella in attesa.');return;}
+  if(folderEngine){clearTimeout(timer);timer=setTimeout(()=>{timer=null;void flushFolder();},350);setStatus('Dati salvati nel browser; copia in cartella in attesa.');return;}
   if(!engine||!activeSettings.auto)return;
   dirty=true;setStatus('Modifiche salvate sul dispositivo; sincronizzazione in attesa.');armSync();
 }
@@ -735,7 +738,7 @@ async function runCloudBackup(automatic){
   finally{if(cloudBackupPromise===promise)cloudBackupPromise=null;}
 }
 async function automaticCloudBackup(){
-  if(!backupOwner()||!cloudBackupConfig)return;
+  if(pwaUpdates?.applying||!backupOwner()||!cloudBackupConfig)return;
   if(!backupConnected()){if(backupDrive.token)backupStatus('Autorizzazione Drive scaduta: ricollega per il backup giornaliero.');return;}
   const day=backupDay();if(cloudBackupLastDay===day||cloudBackupAttemptDay===day||cloudBackupPromise)return;
   cloudBackupAttemptDay=day;
@@ -831,14 +834,13 @@ function installControls(user,s){
   window.QuadraAccountStorage=()=>({data_dir:s.mode==='cloud'?'Firestore / spazio familiare':s.mode==='drive'?'Google Drive / '+s.data.name+' (copia locale su questo dispositivo)':s.mode==='folder'?s.dataName+' (copia locale nel browser)':'Archivio privato del browser',backup_dir:s.mode==='drive'?'Google Drive / '+s.backup.name:s.mode==='folder'?s.backupName:'Download sul dispositivo',directory_picker_available:false,data_dir_locked:true});
   window.QuadraDriveBackup=s.mode==='drive'?()=>serial(async()=>{check();const file=await engine.backup();setStatus('Backup Drive verificato: '+file.name);return file.name;}):s.mode==='folder'?()=>serial(async()=>{check();const name=await folderEngine.snapshot('backup');setStatus('Backup verificato: '+name);return name;}):null;
   statusObserver.observe(root,{childList:true,subtree:true});
-  let handling=false;
   document.addEventListener('click',async e=>{
-    const el=e.target.closest('button');if(!el||handling)return;
+    const el=e.target.closest('button');if(!el||handlingAccount||pwaUpdates?.applying)return;
     let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile','family-access','cloud-backup-connect','cloud-backup-now','cloud-files-connect','cloud-files-share'].find(k=>el.hasAttribute('data-account-'+k));
     if(el.hasAttribute('data-account-drive'))cmd=s.mode==='cloud'||driveConnected()?'sync':'connect';
     if(!cmd)return;
     if(syncBusy&&(cmd==='sync'||cmd==='connect'))return;
-    handling=true;el.disabled=true;el.setAttribute('aria-busy','true');
+    handlingAccount=true;el.disabled=true;el.setAttribute('aria-busy','true');
     try{
       if(cmd==='permitdata'||cmd==='permitbackup'){
         const kind=cmd==='permitdata'?'data':'backup';
@@ -883,7 +885,7 @@ function installControls(user,s){
         else sessionStorage.setItem(preferenceKey(config.projectId,user.uid)+':configure','1');
         location.reload();
       }
-    }catch(e){notify(errText(e),true);if(cmd.startsWith('cloud-files-'))filesStatus(errText(e));else if(cmd.startsWith('cloud-backup-'))backupStatus(errText(e));else setStatus(errText(e));}finally{handling=false;if(el.isConnected){el.disabled=false;el.removeAttribute('aria-busy');}refreshIndicators();}
+    }catch(e){notify(errText(e),true);if(cmd.startsWith('cloud-files-'))filesStatus(errText(e));else if(cmd.startsWith('cloud-backup-'))backupStatus(errText(e));else setStatus(errText(e));}finally{handlingAccount=false;if(el.isConnected){el.disabled=false;el.removeAttribute('aria-busy');}refreshIndicators();}
   });
   if(s.mode==='cloud'){
     window.QuadraCloudPutFile=(meta,blob)=>filesService().put(meta,blob);
@@ -894,10 +896,10 @@ function installControls(user,s){
     document.addEventListener('click',e=>{
       const link=e.target.closest('a[href^="/api/attachments/"],a[href^="/api/statement-documents/"]');if(!link)return;
       e.preventDefault();e.stopPropagation();
-      const id=new URL(link.href).pathname.split('/').pop();void openCloudDocument(id).catch(error=>notify(errText(error),true));
+      const id=new URL(link.href).pathname.split('/').pop();pendingDocument++;void openCloudDocument(id).catch(error=>notify(errText(error),true)).finally(()=>{pendingDocument--;});
     },true);
   }
-  window.addEventListener('online',()=>{if(s.auto){if(folderEngine)void flushFolder();else requestAuto();}});
+  window.addEventListener('online',()=>{if(!pwaUpdates?.applying&&s.auto){if(folderEngine)void flushFolder();else requestAuto();}});
   window.addEventListener('offline',()=>setStatus('Offline: le modifiche restano sul dispositivo.'));
   if(s.mode==='cloud'&&cloudSession?.role==='owner'){
     const checkBackup=()=>{if(document.visibilityState==='visible')void automaticCloudBackup();};
@@ -1060,11 +1062,11 @@ async function accountReady(user){
   if(draft?.step===3){if(draft.mode==='drive')await folderWizard(user,s);else if(draft.mode==='cloud'&&cloudPilot)await cloudWizard(user,s);else await localSetup(user,s);return;}
   if(draft||!s)chooseStorage(user,s);else await resume(user,s,{freshLogin:explicit});
 }
-if('serviceWorker'in navigator)navigator.serviceWorker.register(path+'/sw.js',{scope:path+'/'}).then(reg=>{
-  const notice=()=>{if(!reg.waiting)return;let el=document.getElementById('quadra-update-notice');if(!el){el=document.createElement('aside');el.id='quadra-update-notice';el.className='quadra-update-notice';document.body.append(el);}el.textContent='Aggiornamento disponibile. Salva il lavoro, chiudi tutte le finestre di Quadra e riapri l’app.';};
-  notice();reg.addEventListener('updatefound',()=>{reg.installing?.addEventListener('statechange',notice);});
-  window.addEventListener('focus',()=>void reg.update().catch(()=>{}));
-}).catch(()=>{});
+// Check only the static service worker script; no Firestore quota consumed.
+pwaUpdates=installPwaUpdates({workerUrl:path+'/sw.js',scope:path+'/',root,
+  canApply:()=>opened&&!loading&&!handlingAccount&&!pendingSerial&&!syncBusy&&!autoQueued&&!timer&&!dirty&&!cloudBackupPromise&&!pendingDocument&&!window.QuadraPendingOperations?.()&&!document.querySelector('.modal-backdrop'),
+  onUnlock:()=>{if(dirty)armSync();}
+});
 auth.authStateReady().then(async()=>{
   if(mode==='redirect'){try{if(await getRedirectResult(auth))freshLogin=true;}catch(e){redirectError=e;}}
 
