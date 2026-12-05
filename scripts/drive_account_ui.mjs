@@ -4,7 +4,7 @@ export function adaptAccountUI(app){
   replace('<span class="status-tag head-desktop">Archivio locale</span>','');
   replace('<button class="icon-btn" data-action="theme" title="Scegli tema">${icon(\'palette\',17)}</button>','');
   replace('${infoStrip()}','');
-  replace("monthPicker())}\u0024{selectOwner()}","monthPicker())}<aside class=\"quadra-home-update\" data-quadra-update-slot hidden></aside>\u0024{selectOwner()}");
+  replace("pageHead('I tuoi conti, in ordine','Un quadro semplice di entrate, uscite e scadenze.',monthPicker())}\u0024{selectOwner()}","pageHead('I tuoi conti, in ordine','Un quadro semplice di entrate, uscite e scadenze.',monthPicker())}<aside class=\"quadra-home-update\" data-quadra-update-slot hidden></aside>\u0024{selectOwner()}");
   const banner=/^function infoStrip\(\)\{[^\n]*\}\n/m;
   if(!banner.test(app))throw Error('Barra informativa non riconosciuta');
   app=app.replace(banner,'');

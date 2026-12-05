@@ -47,21 +47,30 @@ try{
  await other.getByRole('textbox',{name:'Bozza'}).fill('non ancora salvata');
  version='v2';
  await first.evaluate(async()=>{const reg=await navigator.serviceWorker.getRegistration();await reg.update();});
- const button=first.getByRole('button',{name:'Aggiorna ora'});
+ const modal=first.locator('[data-quadra-update-popup]');
+ await modal.waitFor({state:'visible'});
+ assert.equal(await first.locator('[data-quadra-update-slot]').isVisible(),true);
+ const button=modal.getByRole('button',{name:'Aggiorna ora',exact:true});
  await button.waitFor({state:'visible'});
  await first.evaluate(()=>{window.blockUpdate=true;});
  await button.click();
- assert.match(await first.locator('[data-quadra-update-status]').textContent(),/Salva o chiudi/);
+ assert.match(await modal.locator('[data-quadra-update-status]').textContent(),/Salva o chiudi/);
  assert.equal(await first.locator('h1').textContent(),'v1');
  await first.evaluate(()=>{window.blockUpdate=false;});
- await button.click();
+ await modal.getByRole('button',{name:'Più tardi',exact:true}).click();
+ await modal.waitFor({state:'hidden'});
+ await first.locator('[data-quadra-update-slot]').getByRole('button',{name:'Aggiorna ora',exact:true}).click();
  await first.getByRole('heading',{name:'v2',exact:true}).waitFor();
  await first.waitForFunction(()=>!!window.updates);
  assert.equal(await first.locator('[data-quadra-update-slot]').isVisible(),false);
- await other.getByRole('button',{name:'Aggiorna ora'}).waitFor();
+ const otherModal=other.locator('[data-quadra-update-popup]');
+ await otherModal.waitFor({state:'visible'});
+ // The popup is not dependent on the home slot.
+ await other.evaluate(()=>document.querySelector('[data-quadra-update-slot]').remove());
+ assert.ok(await otherModal.isVisible());
  assert.equal(await other.locator('h1').textContent(),'v1','Other tab must not reload itself');
  assert.equal(await other.getByRole('textbox',{name:'Bozza'}).inputValue(),'non ancora salvata');
- await other.getByRole('button',{name:'Aggiorna ora'}).click();
+ await otherModal.getByRole('button',{name:'Aggiorna ora',exact:true}).click();
  await other.getByRole('heading',{name:'v2',exact:true}).waitFor();
- console.log('PASS: real service worker update, explicit activation, busy guard, no forced reload in other tabs');
+ console.log('PASS: real service worker update, automatic popup, persistent home action, explicit activation, busy guard, no forced reload in other tabs');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

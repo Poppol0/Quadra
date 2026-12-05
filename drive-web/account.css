@@ -104,3 +104,13 @@ button[aria-busy="true"]::before{content:"";display:inline-block;flex:none;width
 .startup-recovery{width:min(90vw,360px);margin:18px auto 0;display:grid;gap:12px;letter-spacing:normal;font-size:14px;line-height:1.55;text-align:center}
 .startup-recovery p{font-size:14px;line-height:1.55;margin:0 0 4px;letter-spacing:normal}
 .startup-recovery .btn{width:100%;box-sizing:border-box;min-height:44px;white-space:normal;letter-spacing:normal;text-align:center;font-size:13px}
+
+[data-account-device-reset][hidden]{display:none!important}
+.quadra-update-popup{box-sizing:border-box;width:min(460px,calc(100vw - 32px));max-height:calc(100dvh - 40px);overflow:auto;padding:24px;color:var(--text);background:var(--panel);border:1px solid var(--border2);border-radius:20px;box-shadow:0 20px 70px #0005;text-align:left;position:fixed;inset:0;margin:auto;z-index:11000}
+.quadra-update-popup:not([open]){display:none!important}
+.quadra-update-popup::backdrop{background:rgba(0,0,0,.58)}
+.quadra-update-popup h2{font-size:21px;line-height:1.35;margin:0 0 8px}
+.quadra-update-popup .quadra-update-copy p{font-size:14px;line-height:1.55}
+.quadra-update-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;flex-wrap:wrap}
+.quadra-update-actions .btn{min-height:44px}
+@media(max-width:480px){.quadra-update-popup{padding:20px}.quadra-update-actions .btn{flex:1}}
