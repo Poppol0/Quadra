@@ -10,3 +10,8 @@ test('404 remains ambiguous and non-JSON responses handled',async()=>{
  const e=await driveResponseError(new Response('not json',{status:404}),'GET','/drive/v3/files/private-id');
  assert.equal(e.status,404);assert.match(e.message,/non esiste oppure non è autorizzato/);
 });
+
+test('cannotDeletePermission reports the specific restriction without claiming it was revoked',async()=>{
+ const e=await driveResponseError(new Response(JSON.stringify({error:{errors:[{reason:'cannotDeletePermission'}]}}),{status:403}),'DELETE','/drive/v3/files/private-id/permissions/permission');
+ assert.equal(e.reason,'cannotDeletePermission');assert.match(e.message,/cartella superiore/);
+});

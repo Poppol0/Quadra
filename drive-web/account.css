@@ -114,3 +114,10 @@ button[aria-busy="true"]::before{content:"";display:inline-block;flex:none;width
 .quadra-update-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;flex-wrap:wrap}
 .quadra-update-actions .btn{min-height:44px}
 @media(max-width:480px){.quadra-update-popup{padding:20px}.quadra-update-actions .btn{flex:1}}
+
+[data-cloud-files-link][hidden],[data-cloud-backup-link][hidden]{display:none!important}
+.cloud-history-section{border-top:1px solid var(--border2);padding-top:12px;margin-top:12px}
+.cloud-history-section p{font-size:12px;line-height:1.55}
+[data-cloud-files-history-status]:empty{display:none}
+.cloud-history-row{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid var(--border2);overflow-wrap:anywhere}
+.cloud-history-row p{margin:0;font-size:12px;line-height:1.55}

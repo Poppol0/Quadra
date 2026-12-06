@@ -394,14 +394,34 @@ try{
  const replacementConfirm=owner.getByRole('dialog',{name:'Cambiare cartella allegati?',exact:true});
  await replacementConfirm.getByRole('button',{name:'Sì',exact:true}).click();
  await owner.locator('[data-cloud-files-status]').getByText(/Cartella attuale:.*403.*insufficientFilePermissions/).waitFor();
- assert.match(await owner.locator('[data-cloud-files-status]').innerText(),/Cartelle precedenti non verificabili:.*404/);
+ assert.doesNotMatch(await owner.locator('[data-cloud-files-status]').innerText(),/precedenti|404/);
  assert.ok(!(await owner.locator('[data-cloud-files-status]').innerText()).includes('private fixture detail'));
  const replacement=[...mockDrive.files.values()].find(x=>x.name==='Quadra - Allegati cloud - Famiglia collaudo');
  assert.ok(replacement&&!replacement.trashed);
  await owner.locator('[data-account-cloud-files-share]').click();
- await owner.locator('[data-cloud-files-status]').getByText(/Condivisioni Drive verificate: 1 collaboratori.*Cartelle precedenti non verificabili/).waitFor();
+ await owner.locator('[data-cloud-files-status]').getByText('Condivisioni Drive verificate: 1 collaboratori.',{exact:true}).waitFor();
  assert.ok(replacement.permissions.some(p=>p.emailAddress===memberEmail&&p.role==='writer'));
- console.log('PASS: current-folder 403 diagnostic and successful reconnect despite historical 404');
+ await owner.locator('[data-account-cloud-files-history]').click();
+ const oldFolders=owner.getByRole('dialog',{name:'Cartelle allegati precedenti'});
+ await oldFolders.getByRole('button',{name:'Verifica accessi precedenti'}).click();
+ await oldFolders.getByText(/404/).waitFor();
+ assert.equal(await owner.locator('[data-cloud-files-status]').innerText(),'Condivisioni Drive verificate: 1 collaboratori.');
+ assert.match(await owner.locator('[data-cloud-files-history-status]').innerText(),/da verificare/);
+ await oldFolders.getByRole('button',{name:'Chiudi',exact:true}).click();
+ // Restore a historical folder with an extra direct permission and simulate
+ // the exact Google refusal shown by the user. Routine current-folder
+ // verification must not attempt that deletion, but explicit review must.
+ shared.trashed=false;shared.permissions.push(mockDrive.permission('former@example.test','writer'));
+ mockDrive.nextDeleteError='cannotDeletePermission';
+ await owner.locator('[data-account-cloud-files-share]').click();
+ await owner.locator('[data-cloud-files-status]').getByText('Condivisioni Drive verificate: 1 collaboratori.',{exact:true}).waitFor();
+ assert.equal(mockDrive.nextDeleteError,'cannotDeletePermission');
+ await owner.locator('[data-account-cloud-files-history]').click();
+ await oldFolders.getByRole('button',{name:'Verifica accessi precedenti'}).click();
+ await oldFolders.getByText(/cannotDeletePermission/).waitFor();
+ assert.equal(await owner.locator('[data-cloud-files-status]').innerText(),'Condivisioni Drive verificate: 1 collaboratori.');
+ await oldFolders.getByRole('button',{name:'Chiudi',exact:true}).click();
+ console.log('PASS: current folder independent of historical 404 and cannotDeletePermission; owner-only explicit historical review');
  console.log('Cloud browser end-to-end test passed in local emulators.');
 }catch(e){
  for(const [name,page] of [['owner',owner],['member',member]])if(page){

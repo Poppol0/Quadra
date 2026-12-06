@@ -2,6 +2,8 @@
 // (which may contain private email addresses, file IDs or request details).
 const advice={
  appNotAuthorizedToFile:'Autorizza questa cartella tramite il selettore Google Drive.',
+ cannotDeletePermission:'Google non consente di rimuovere questo permesso. Verifica se è ereditato da una cartella superiore; rimuovilo manualmente in Drive se opportuno. Quadra non modifica le cartelle superiori.',
+ cannotModifyInheritedTeamDrivePermission:'Il permesso è ereditato. Verifica la cartella superiore direttamente in Drive.',
  insufficientFilePermissions:'Controlla proprietà e ruolo di modifica/condivisione della cartella.',
  insufficientPermissions:'Ricollega Google Drive e verifica le autorizzazioni richieste.',
  domainPolicy:'Le regole dell’account Google limitano questa operazione.',

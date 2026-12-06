@@ -35,7 +35,7 @@ const cloudPilot=path==='/beta'||__QUADRA_RELEASE__;
 let cloudSession=null,cloudUnwatch=null;
 const backupDrive=new Drive(driveConfig),attachmentDrive=new Drive(driveConfig);
 let cloudFilesConfig=null,cloudFilesDirectory=null;
-let cloudFilesView={status:'Collega Google Drive per gli allegati.',folderName:''};
+let cloudFilesView={status:'Collega Google Drive per gli allegati.',folderName:'',historyStatus:''};
 let cloudBackupConfig=null,cloudBackupCoordinator=null,cloudBackupPromise=null,cloudBackupLastDay=null,cloudBackupAttemptDay=null;
 let cloudBackupView={status:'Configura una cartella privata per il backup.',folderName:'',quota:''};
 let uid=null,epoch=0,opened=false,loading=false,configuring=false,activeSettings=null,engine=null,store=null,folderEngine=null;
@@ -523,8 +523,9 @@ const driveConnected=()=>!!(activeSettings?.mode==='drive'&&drive.valid()&&drive
 function refreshIndicators(){
   pwaUpdates?.render();
   for(const n of document.querySelectorAll('[data-account-device-reset]')){const hidden=!resetOwner||(activeSettings?.mode==='drive'&&!driveConnected());if(n.hidden!==hidden)n.hidden=hidden;}
-  for(const [selector,value] of [['[data-cloud-files-status]',cloudFilesView.status],['[data-cloud-files-folder]',cloudFilesView.folderName||'Da configurare']])for(const n of document.querySelectorAll(selector))if(n.textContent!==value)n.textContent=value;
+  for(const [selector,value] of [['[data-cloud-files-status]',cloudFilesView.status],['[data-cloud-files-history-status]',cloudFilesView.historyStatus],['[data-cloud-files-folder]',cloudFilesView.folderName||'Da configurare']])for(const n of document.querySelectorAll(selector))if(n.textContent!==value)n.textContent=value;
   for(const [selector,value] of [['[data-cloud-backup-status]',cloudBackupView.status],['[data-cloud-backup-folder]',cloudBackupView.folderName||'Drive privato da configurare'],['[data-cloud-backup-quota]',cloudBackupView.quota]])for(const n of document.querySelectorAll(selector))if(n.textContent!==value)n.textContent=value;
+  for(const [selector,folder] of [['[data-cloud-files-link]',cloudFilesConfig],['[data-cloud-backup-link]',cloudBackupConfig]])for(const n of document.querySelectorAll(selector)){const href=folder?'https://drive.google.com/drive/folders/'+encodeURIComponent(folder.folderId):'';if(n.hidden!==!href)n.hidden=!href;if(href&&n.getAttribute('href')!==href)n.setAttribute('href',href);}
   for(const n of document.querySelectorAll('[data-account-status]'))if(n.textContent!==statusText)n.textContent=statusText;
   for(const n of document.querySelectorAll('[data-account-drive],[data-account-sync]')){
     if(n.getAttribute('aria-busy')!==String(syncBusy))n.setAttribute('aria-busy',String(syncBusy));
@@ -661,6 +662,24 @@ function backupQuota(quota){
 }
 function backupNamespace(){return window.QuadraAccountNamespace+':cloud-backup';}
 function backupConnected(){return backupOwner()&&cloudBackupConfig&&backupDrive.valid()&&backupDrive.identity?.permissionId===cloudBackupConfig.account;}
+// Both cloud destinations use the identical OAuth client and drive.file
+// scope. Reuse only a live token of the same verified owner, and validate
+// the private backup folder before showing a connected state.
+async function reuseCloudBackupToken(user,stamp){
+  if(!backupOwner()||!current(user,stamp)||!cloudBackupConfig||backupConnected()||!attachmentDrive.valid()||attachmentDrive.identity?.permissionId!==cloudBackupConfig.account||attachmentDrive.identity?.emailAddress?.toLowerCase()!==user.email?.toLowerCase())return false;
+  const guard=()=>current(user,stamp)&&backupOwner(),selected=cloudBackupConfig;
+  const record={account:selected.account,token:attachmentDrive.token,expires:attachmentDrive.expires};
+  if(!await backupDrive.restore(record,selected,guard))return false;
+  try{
+    await new CloudBackupDrive(backupDrive,guard).privateFolder(selected.folderId);
+    if(!guard()||cloudBackupConfig?.folderId!==selected.folderId){backupDrive.clear();return false;}
+    backupDrive.onClear=()=>removeDriveSession(sessionStorage,backupNamespace());
+    saveDriveSession(sessionStorage,backupNamespace(),selected.account,record);
+    cloudBackupAttemptDay=null;
+    backupStatus('Drive privato collegato. Ultimo backup verificato: '+(cloudBackupLastDay||'nessuno')+'.');
+    return true;
+  }catch(e){backupDrive.clear();if(guard())backupStatus('Cartella backup da verificare: '+errText(e)+' Usa Configura / collega Drive.');return false;}
+}
 async function loadCloudBackup(user,s,stamp){
   if(s.mode!=='cloud'||cloudSession?.role!=='owner'||!current(user,stamp))return;
   cloudBackupCoordinator=new CloudBackupCoordinator({db:getFirestore(firebaseApp),user,space:s.spaceId,guard:()=>current(user,stamp)});
@@ -674,9 +693,12 @@ async function loadCloudBackup(user,s,stamp){
       backupDrive.onClear=()=>removeDriveSession(sessionStorage,backupNamespace());
       const saved=readDriveSession(sessionStorage,backupNamespace(),cloudBackupConfig.account);
       if(saved&&await backupDrive.restore(saved,cloudBackupConfig,()=>current(user,stamp))){
+        try{await new CloudBackupDrive(backupDrive,()=>current(user,stamp)&&backupOwner()).privateFolder(cloudBackupConfig.folderId);}
+        catch(e){backupDrive.clear();throw e;}
         backupStatus('Drive collegato. Ultimo backup verificato: '+(cloudBackupLastDay||'nessuno')+'.');
         void automaticCloudBackup();
-      }else backupStatus('Ricollega Google Drive per i backup. Ultimo backup verificato su questo dispositivo: '+(cloudBackupLastDay||'nessuno')+'.');
+      }else if(await reuseCloudBackupToken(user,stamp)){void automaticCloudBackup();}
+      else backupStatus('Ricollega Google Drive per i backup. Ultimo backup verificato su questo dispositivo: '+(cloudBackupLastDay||'nessuno')+'.');
     }else backupStatus('Seleziona o crea una cartella privata per i backup JSON.');
   }catch(e){if(current(user,stamp))backupStatus(e.code==='permission-denied'?'Backup non ancora abilitato: aggiorna le regole Firestore.':errText(e));}
   if(current(user,stamp)&&navigator.onLine)void backupDrive.prepareToken().catch(()=>{});
@@ -771,7 +793,10 @@ async function loadCloudFiles(user,s,stamp){
       const local=await store.read('cloud-files-account');
       attachmentDrive.onClear=()=>removeDriveSession(sessionStorage,filesNamespace());
       const saved=local&&readDriveSession(sessionStorage,filesNamespace(),local.account);
-      if(saved&&await attachmentDrive.restore(saved,local,()=>current(user,stamp))&&filesConnected())filesStatus('Drive allegati collegato.');
+      if(saved&&await attachmentDrive.restore(saved,local,()=>current(user,stamp))&&filesConnected()){
+        await filesService().folder({owner:cloudSession.role==='owner'});
+        if(current(user,stamp))filesStatus('Drive allegati collegato.');
+      }
       else filesStatus('Collega la cartella condivisa per visualizzare o aggiungere allegati.');
     }else filesStatus(cloudSession.role==='owner'?'Crea una cartella dedicata agli allegati.':'Il proprietario deve configurare la cartella allegati.');
   }catch(e){if(current(user,stamp))filesStatus(e.code==='permission-denied'?'Allegati non ancora abilitati: aggiorna le regole Firestore.':errText(e));}
@@ -838,34 +863,86 @@ async function connectCloudFiles(user,s){
   await store.write('cloud-files-account',local);
   saveDriveSession(sessionStorage,filesNamespace(),local.account,{account:local.account,token:attachmentDrive.token,expires:attachmentDrive.expires});
   filesStatus('Drive allegati collegato.');
-  if(owner)await shareCloudFiles(user);
+  if(owner){
+    await shareCloudFiles(user);
+    if(await reuseCloudBackupToken(user,stamp))setTimeout(()=>void automaticCloudBackup(),0);
+  }
 }
+// Routine connection/reconciliation only touches the active destination.
+ // Old folders remain available for explicit review and for security checks
+ // during revocation; an unavailable old folder never prevents current use.
 async function shareCloudFiles(user,{strictHistory=false}={}){
-  if(cloudSession.role!=='owner')throw Error('Solo il proprietario gestisce gli accessi.');
+  if(cloudSession?.role!=='owner')throw Error('Solo il proprietario gestisce gli accessi.');
   const stamp=epoch,api=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp),activeSettings.spaceId);
   const latest=await cloudFilesDirectory.read();
   if(!current(user,stamp)||!filesGuard())throw Error('Sessione terminata.');
   if(!latest)throw Error('Configura prima la cartella allegati.');
   cloudFilesConfig=latest;cloudFilesView.folderName=latest.folderName;
   const {members}=await api.list(),emails=members.map(m=>m.email);
-  let count=0,currentFailure=null;const warnings=[];
-  try{count=await filesService(latest).reconcile(emails);}
-  catch(e){currentFailure=errText(e);}
-  // Old folders are checked separately. A 404 may mean a missing folder or
-  // missing authorization: do not claim deletion or silently ignore it
-  // during revocation, but don't mark the working current folder as failed.
-  let history=[];
-  try{history=await cloudFilesDirectory.history();}
-  catch(e){warnings.push('Storico cartelle: '+errText(e));}
-  for(const entry of history.filter(x=>x.folderId!==latest.folderId)){
-    try{await filesService(entry).reconcile(emails);}
-    catch(e){warnings.push(entry.folderName+': '+errText(e));}
+  let currentFailure=null;
+  try{
+    const count=await filesService(latest).reconcile(emails);
+    filesStatus('Condivisioni Drive verificate: '+count+' collaboratori.');
+  }catch(e){currentFailure=e;filesStatus('Cartella attuale: '+errText(e));}
+  if(strictHistory){
+    const warnings=await reconcileHistoricalFolders(user,latest,emails);
+    if(warnings.length)throw Error((currentFailure?'Cartella attuale: '+errText(currentFailure)+'. ':'')+'Cartelle precedenti da controllare: '+warnings.length+'. Apri Controlla cartelle precedenti nelle Impostazioni.');
   }
-  const oldWarning=warnings.length?' Cartelle precedenti non verificabili: '+warnings.join(' · ')+'. Se esistono ancora, controlla i relativi accessi direttamente in Drive.':'';
-  if(currentFailure)throw Error('Cartella attuale: '+currentFailure+oldWarning);
-  const status='Condivisioni Drive verificate: '+count+' collaboratori.'+oldWarning;
-  filesStatus(status);
-  if(strictHistory&&warnings.length)throw Error(status);
+  if(currentFailure)throw currentFailure;
+}
+async function reconcileHistoricalFolders(user,latest,emails){
+  const stamp=epoch,guard=()=>current(user,stamp)&&filesGuard();
+  const warnings=[];
+  try{
+    const history=await cloudFilesDirectory.history();
+    for(const entry of history.filter(x=>x.folderId!==latest.folderId)){
+      if(!guard())throw Error('Sessione terminata.');
+      try{await filesService(entry).reconcile(emails);}
+      catch(e){warnings.push({entry,message:errText(e)});}
+    }
+  }catch(e){warnings.push({entry:null,message:errText(e)});}
+  if(!guard())throw Error('Sessione terminata.');
+  cloudFilesView.historyStatus=warnings.length?'Accessi delle cartelle precedenti da verificare: '+warnings.length+'. Apri Controlla cartelle precedenti.':'Accessi delle cartelle precedenti verificati.';
+  refreshIndicators();return warnings;
+}
+async function reviewHistoricalFolders(user){
+  if(cloudSession?.role!=='owner')throw Error('Solo il proprietario gestisce gli accessi.');
+  const stamp=epoch,guard=()=>current(user,stamp)&&filesGuard(),latest=await cloudFilesDirectory.read();
+  if(!guard()||!latest)throw Error('Configura prima la cartella allegati.');
+  const entries=(await cloudFilesDirectory.history()).filter(x=>x.folderId!==latest.folderId);
+  if(!guard())throw Error('Sessione terminata.');
+  const overlay=document.createElement('div');overlay.className='modal-backdrop';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label','Cartelle allegati precedenti');
+  const box=document.createElement('div');box.className='modal cloud-members-modal';
+  box.innerHTML='<header class="cloud-members-header"><h2>Cartelle allegati precedenti</h2><p>Non sono più usate per i nuovi documenti. Gli accessi storici possono essere controllati separatamente. La cartella attuale non viene modificata.</p></header><section class="cloud-members-section" data-history-list></section><p role="status" data-history-result></p><footer class="cloud-members-footer"><button type="button" class="btn" data-history-close>Chiudi</button><button type="button" class="btn primary" data-history-check>Verifica accessi precedenti</button></footer>';
+  const list=box.querySelector('[data-history-list]'),result=box.querySelector('[data-history-result]'),check=box.querySelector('[data-history-check]');
+  function render(warnings=null){
+    list.replaceChildren();
+    for(const entry of entries){
+      const section=document.createElement('div');section.className='cloud-history-row';
+      const title=document.createElement('strong');title.textContent=entry.folderName;
+      const link=document.createElement('a');link.textContent='Apri in Google Drive';link.href='https://drive.google.com/drive/folders/'+encodeURIComponent(entry.folderId);link.target='_blank';link.rel='noopener noreferrer';
+      section.append(title,link);
+      const message=warnings?.find(x=>x.entry?.folderId===entry.folderId)?.message;
+      if(warnings){const note=document.createElement('p');note.textContent=message||'Accessi verificati.';section.append(note);}
+      list.append(section);
+    }
+    if(!entries.length)list.textContent='Non ci sono cartelle precedenti.';
+    check.disabled=!entries.length;
+  }
+  box.querySelector('[data-history-close]').onclick=()=>overlay.remove();
+  check.onclick=async()=>{
+    check.disabled=true;result.textContent='Verifica in corso…';
+    try{
+      if(!filesConnected())throw Error('Collega prima Google Drive per gli allegati.');
+      const api=cloudAccess(getFirestore(firebaseApp),user,guard,activeSettings.spaceId);
+      const {members}=await api.list();
+      const warnings=await reconcileHistoricalFolders(user,latest,members.map(m=>m.email));
+      if(!overlay.isConnected)return;
+      render(warnings);result.textContent=warnings.length?'Le cartelle non verificabili vanno controllate direttamente in Drive. Se il permesso è ereditato, verifica la cartella superiore. Nessun permesso di altre cartelle è stato modificato.':'Verifica completata.';
+    }catch(e){result.textContent=errText(e);}
+    finally{check.disabled=!entries.length;}
+  };
+  render();overlay.append(box);document.body.append(overlay);
 }
 async function openCloudDocument(id){
   const service=filesService(),record=await store.current();
@@ -936,7 +1013,7 @@ function installControls(user,s){
   statusObserver.observe(root,{childList:true,subtree:true});
   document.addEventListener('click',async e=>{
     const el=e.target.closest('button');if(!el||handlingAccount||pwaUpdates?.applying)return;
-    let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile','family-access','cloud-backup-connect','cloud-backup-now','cloud-files-connect','cloud-files-share','device-reset'].find(k=>el.hasAttribute('data-account-'+k));
+    let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile','family-access','cloud-backup-connect','cloud-backup-now','cloud-files-connect','cloud-files-share','cloud-files-history','device-reset'].find(k=>el.hasAttribute('data-account-'+k));
     if(el.hasAttribute('data-account-drive'))cmd=s.mode==='cloud'||driveConnected()?'sync':'connect';
     if(!cmd)return;
     if(syncBusy&&(cmd==='sync'||cmd==='connect'))return;
@@ -971,6 +1048,8 @@ function installControls(user,s){
         await connectCloudFiles(user,s);
       }else if(cmd==='cloud-files-share'){
         await shareCloudFiles(user);
+      }else if(cmd==='cloud-files-history'){
+        await reviewHistoricalFolders(user);
       }else if(cmd==='cloud-backup-connect'){
         await connectCloudBackup(user,s);
       }else if(cmd==='cloud-backup-now'){
@@ -989,7 +1068,7 @@ function installControls(user,s){
         else sessionStorage.setItem(preferenceKey(config.projectId,user.uid)+':configure','1');
         location.reload();
       }
-    }catch(e){notify(errText(e),true);if(cmd.startsWith('cloud-files-'))filesStatus(errText(e));else if(cmd.startsWith('cloud-backup-'))backupStatus(errText(e));else setStatus(errText(e));}finally{handlingAccount=false;if(el.isConnected){el.disabled=false;el.removeAttribute('aria-busy');}refreshIndicators();}
+    }catch(e){notify(errText(e),true);if(cmd==='cloud-files-history'){cloudFilesView.historyStatus=errText(e);refreshIndicators();}else if(cmd.startsWith('cloud-files-'))filesStatus(errText(e));else if(cmd.startsWith('cloud-backup-'))backupStatus(errText(e));else setStatus(errText(e));}finally{handlingAccount=false;if(el.isConnected){el.disabled=false;el.removeAttribute('aria-busy');}refreshIndicators();}
   });
   if(s.mode==='cloud'){
     window.QuadraCloudPutFile=(meta,blob)=>filesService().put(meta,blob);
