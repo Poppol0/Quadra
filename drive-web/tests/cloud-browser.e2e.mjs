@@ -396,11 +396,22 @@ try{
  await owner.locator('[data-cloud-files-status]').getByText(/Cartella attuale:.*403.*insufficientFilePermissions/).waitFor();
  assert.doesNotMatch(await owner.locator('[data-cloud-files-status]').innerText(),/precedenti|404/);
  assert.ok(!(await owner.locator('[data-cloud-files-status]').innerText()).includes('private fixture detail'));
+ // A failed sharing operation must not invalidate an independent private
+ // backup folder, and the same verified owner session may reconnect it.
+ await owner.locator('[data-cloud-backup-status]').getByText(/Drive privato collegato|Backup verificato:/).waitFor();
+ assert.equal(backupFolder.permissions.length,1);
+ assert.equal(backups().filter(f=>f.appProperties.quadraKind==='auto').length,1);
  const replacement=[...mockDrive.files.values()].find(x=>x.name==='Quadra - Allegati cloud - Famiglia collaudo');
  assert.ok(replacement&&!replacement.trashed);
  await owner.locator('[data-account-cloud-files-share]').click();
  await owner.locator('[data-cloud-files-status]').getByText('Condivisioni Drive verificate: 1 collaboratori.',{exact:true}).waitFor();
  assert.ok(replacement.permissions.some(p=>p.emailAddress===memberEmail&&p.role==='writer'));
+ const manualCount=backups().filter(f=>f.appProperties.quadraKind==='manual').length;
+ await owner.locator('[data-account-cloud-backup-now]').click();
+ await waitUntil(()=>backups().filter(f=>f.appProperties.quadraKind==='manual').length===manualCount+1,'Manual backup after reusing attachment authorization not created');
+ await waitUntil(async()=> (await owner.locator('[data-cloud-backup-status]').textContent()).includes('-manuale-'),'Reconnected backup not verified');
+ assert.equal(backups().filter(f=>f.appProperties.quadraKind==='auto').length,1);
+ console.log('PASS: private backup reconnects using verified owner authorization even when attachment sharing is refused');
  await owner.locator('[data-account-cloud-files-history]').click();
  const oldFolders=owner.getByRole('dialog',{name:'Cartelle allegati precedenti'});
  await oldFolders.getByRole('button',{name:'Verifica accessi precedenti'}).click();
@@ -415,6 +426,7 @@ try{
  mockDrive.nextDeleteError='cannotDeletePermission';
  await owner.locator('[data-account-cloud-files-share]').click();
  await owner.locator('[data-cloud-files-status]').getByText('Condivisioni Drive verificate: 1 collaboratori.',{exact:true}).waitFor();
+ await waitUntil(async()=>!(await owner.locator('[data-account-cloud-files-share]').isDisabled()),'Current folder verification not finished');
  assert.equal(mockDrive.nextDeleteError,'cannotDeletePermission');
  await owner.locator('[data-account-cloud-files-history]').click();
  await oldFolders.getByRole('button',{name:'Verifica accessi precedenti'}).click();

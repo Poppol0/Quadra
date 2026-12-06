@@ -864,9 +864,16 @@ async function connectCloudFiles(user,s){
   saveDriveSession(sessionStorage,filesNamespace(),local.account,{account:local.account,token:attachmentDrive.token,expires:attachmentDrive.expires});
   filesStatus('Drive allegati collegato.');
   if(owner){
-    await shareCloudFiles(user);
-    if(await reuseCloudBackupToken(user,stamp))setTimeout(()=>void automaticCloudBackup(),0);
+    try{await shareCloudFiles(user);}
+    finally{await reconnectBackupFromFiles(user,stamp);}
   }
+}
+async function reconnectBackupFromFiles(user,stamp){
+  // Backup authorization is independent of sharing reconciliation. A
+  // refused collaborator permission must not prevent a private backup.
+  try{
+    if(await reuseCloudBackupToken(user,stamp))setTimeout(()=>void automaticCloudBackup(),0);
+  }catch(e){if(current(user,stamp)&&backupOwner())backupStatus('Cartella backup da verificare: '+errText(e));}
 }
 // Routine connection/reconciliation only touches the active destination.
  // Old folders remain available for explicit review and for security checks
@@ -888,7 +895,8 @@ async function shareCloudFiles(user,{strictHistory=false}={}){
     const warnings=await reconcileHistoricalFolders(user,latest,emails);
     if(warnings.length)throw Error((currentFailure?'Cartella attuale: '+errText(currentFailure)+'. ':'')+'Cartelle precedenti da controllare: '+warnings.length+'. Apri Controlla cartelle precedenti nelle Impostazioni.');
   }
-  if(currentFailure)throw currentFailure;
+  // Preserve the active-folder context through the outer click handler.
+  if(currentFailure)throw new Error('Cartella attuale: '+errText(currentFailure),{cause:currentFailure});
 }
 async function reconcileHistoricalFolders(user,latest,emails){
   const stamp=epoch,guard=()=>current(user,stamp)&&filesGuard();
@@ -923,7 +931,7 @@ async function reviewHistoricalFolders(user){
       const link=document.createElement('a');link.textContent='Apri in Google Drive';link.href='https://drive.google.com/drive/folders/'+encodeURIComponent(entry.folderId);link.target='_blank';link.rel='noopener noreferrer';
       section.append(title,link);
       const message=warnings?.find(x=>x.entry?.folderId===entry.folderId)?.message;
-      if(warnings){const note=document.createElement('p');note.textContent=message||'Accessi verificati.';section.append(note);}
+      if(warnings){const note=document.createElement('p');note.textContent=message||(warnings.some(x=>!x.entry)?'Verifica non completata.':'Accessi verificati.');section.append(note);}
       list.append(section);
     }
     if(!entries.length)list.textContent='Non ci sono cartelle precedenti.';
@@ -1047,7 +1055,9 @@ function installControls(user,s){
       }else if(cmd==='cloud-files-connect'){
         await connectCloudFiles(user,s);
       }else if(cmd==='cloud-files-share'){
-        await shareCloudFiles(user);
+        const stamp=epoch;
+        try{await shareCloudFiles(user);}
+        finally{await reconnectBackupFromFiles(user,stamp);}
       }else if(cmd==='cloud-files-history'){
         await reviewHistoricalFolders(user);
       }else if(cmd==='cloud-backup-connect'){
