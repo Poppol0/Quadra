@@ -147,11 +147,21 @@ function renderAccounts(){
  const unmatched=periodTx().filter(t=>t.kind!=='benefit'&&!t.account_id);
  const acctCards=(accounts)=>accounts.map(a=>{
    const begin=balanceBefore(a.id,start),close=balanceAt(a.id,end),change=accountDelta(a.id,start,end);
+   const openingKnown=validDate(a.opening_on)&&Number.isInteger(a.opening_cents);
+   const openingInPeriod=openingKnown&&a.opening_on>start&&a.opening_on<=end;
+   const showSavedOpening=begin===null&&openingKnown;
+   const openingLabel=showSavedOpening?'Saldo iniziale registrato':'Saldo d’apertura periodo';
+   const openingValue=showSavedOpening?fmt(a.opening_cents):begin!==null?fmt(begin):close===null?'Da impostare':'Non disponibile';
+   const openingNote=showSavedOpening?'al '+formatDate(a.opening_on):'al '+formatDate(start);
+   const unavailableAtStart=begin===null&&(openingKnown||close!==null);
+   const missingEndLabel=openingKnown?'— nessun saldo disponibile alla data selezionata':'— inserisci un saldo verificato';
    const missing=periodTx().filter(t=>t.owner===a.owner&&!t.account_id&&t.kind!=='benefit').length;
    const checkpoints=state.statements.filter(s=>s.account_id===a.id&&s.period_start<=end&&s.period_end>=start);
    return `<article class="card account-card ${!activeAccount(a)?'archived-card':''}"><div class="card-top"><div><p class="eyebrow">${esc(a.owner)} · ${esc(accountKindText(a))} ${!activeAccount(a)?'· Archiviato':''}</p><h2>${esc(a.label)}</h2></div><div class="account-card-actions"><button class="btn ghost sm" data-account-edit="${esc(a.id)}">${icon('edit',14)} Modifica</button>${activeAccount(a)?`<button class="btn ghost sm" data-account-remove="${esc(a.id)}">${icon('trash',14)} Rimuovi</button>`:`<button class="btn ghost sm" data-account-restore="${esc(a.id)}">Ripristina</button><button class="btn ghost sm" data-account-remove="${esc(a.id)}">Elimina</button>`}</div></div>
-   <div class="account-balance">${close===null?'Da verificare':fmt(close)}</div><p class="subheading">Saldo calcolato al ${formatDate(end)} ${close===null?'— inserisci un saldo verificato':'— provvisorio finché non riconciliato'}</p>
-   <div class="account-stats"><div><small>Saldo d’apertura</small><strong>${begin===null?'Da impostare':fmt(begin)}</strong></div><div><small>Variazione registrata</small><strong class="${change>=0?'positive':'negative'}">${change>=0?'+':''}${fmt(change)}</strong></div><div><small>Estratti nel periodo</small><strong>${checkpoints.length}</strong></div></div>
+   <div class="account-balance">${close===null?'Da verificare':fmt(close)}</div><p class="subheading">Saldo calcolato al ${formatDate(end)} ${close===null?missingEndLabel:'— provvisorio finché non riconciliato'}</p>
+   <div class="account-stats"><div><small>${openingLabel}</small><strong>${openingValue}</strong><small>${openingNote}</small></div><div><small>Variazione registrata</small><strong class="${change>=0?'positive':'negative'}">${change>=0?'+':''}${fmt(change)}</strong></div><div><small>Estratti nel periodo</small><strong>${checkpoints.length}</strong></div></div>
+   ${openingKnown&&!showSavedOpening?'<p class="subheading">Saldo iniziale del conto: '+fmt(a.opening_cents)+' al '+formatDate(a.opening_on)+'.</p>':''}
+   ${unavailableAtStart?'<p class="subheading">Saldo di apertura al '+formatDate(start)+' non disponibile. '+(openingInPeriod?'Il saldo finale usa il saldo iniziale registrato e i movimenti successivi; la variazione mostrata riguarda l’intero periodo.':openingKnown&&a.opening_on>end?'Il saldo iniziale è successivo al periodo selezionato.':'Il saldo finale, se disponibile, usa l’ultimo riferimento registrato.')+'</p>':''}
    ${missing?`<p class="account-caution">${icon('alert-circle',14)} ${missing} movimenti di ${esc(a.owner)} senza conto assegnato: il saldo potrebbe essere incompleto.</p>`:''}</article>`;
  }).join('');
  const chosen=state.statements.filter(s=>(accountStmtFilter==='all'||s.account_id===accountStmtFilter)&&s.period_start.slice(0,4)===String(ui.year)).sort((a,b)=>b.period_end.localeCompare(a.period_end));

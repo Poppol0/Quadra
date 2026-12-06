@@ -1,5 +1,6 @@
 import {isId,isHash,PROTOCOL,ROLLING_PROTOCOL,ROLLING_NAME,parseGraph} from './model.mjs';
 import {drivePrompt} from './resume.mjs';
+import {driveResponseError} from './drive-errors.mjs';
 const API='https://www.googleapis.com/drive/v3/';
 const MAX=200*1024*1024;
 const fields='id,name,mimeType,parents,version,headRevisionId,sha256Checksum,trashed,size,appProperties,capabilities(canAddChildren,canDownload)';
@@ -73,7 +74,7 @@ export class Drive {
     const headers=new Headers(opts.headers);headers.set('Authorization','Bearer '+this.token);
     const response=await fetch(u.href,{...opts,headers,credentials:'omit',cache:'no-store',redirect:'error',signal:opts.signal||AbortSignal.timeout(120000)});
     if(response.status===401){this.clear();throw new Error('Autorizzazione Drive scaduta. Ricollega Google Drive.');}
-    if(!response.ok){const e=new Error('Google Drive: richiesta non riuscita ('+response.status+'). Controlla autorizzazioni, quota e connessione.');e.status=response.status;throw e;}
+    if(!response.ok)throw await driveResponseError(response,String(opts.method||'GET').toUpperCase(),u.pathname);
     return response;
   }
   async json(path,opts){return (await this.request(path,opts)).json();}

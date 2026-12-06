@@ -4,7 +4,7 @@ const folderMime='application/vnd.google-apps.folder';
 const checksum=b=>createHash('sha256').update(b).digest('hex');
 const ownerId=email=>'permission-'+email.split('@')[0];
 export class MockDrive{
-  files=new Map();uploads=new Map();seq=0;
+  files=new Map();uploads=new Map();seq=0;nextShareError=null;
   nextId(){return 'file-'+(++this.seq);}
   permission(email,role){return {id:ownerId(email),type:'user',role,emailAddress:email};}
   access(file,email){return !!file&&!file.trashed&&(file.owner===email||file.permissions.some(p=>p.emailAddress===email)||file.parents.some(id=>this.access(this.files.get(id),email)));}
@@ -53,7 +53,7 @@ export class MockDrive{
     if(parts[2]==='permissions'){
       if(method==='GET')return reply(200,{permissions:file.permissions});
       if(file.owner!==email)return reply(403,{});
-      if(method==='POST'){const v=json();const perm=this.permission(v.emailAddress,v.role);file.permissions.push(perm);return reply(200,perm);}
+      if(method==='POST'){if(this.nextShareError){const reason=this.nextShareError;this.nextShareError=null;return reply(403,{error:{errors:[{reason,message:'private fixture detail'}]}});}const v=json();const perm=this.permission(v.emailAddress,v.role);file.permissions.push(perm);return reply(200,perm);}
       const perm=file.permissions.find(p=>p.id===parts[3]);
       if(!perm)return reply(404,{});
       if(method==='DELETE'){file.permissions=file.permissions.filter(p=>p!==perm);return route.fulfill({status:204,headers:cors});}

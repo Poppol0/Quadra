@@ -3,8 +3,10 @@
 const $ = (s, root=document) => root.querySelector(s);
 const $$ = (s, root=document) => [...root.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const currency = new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'});
-const fmt = (c) => currency.format((Number(c)||0)/100);
+const currency = new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR',useGrouping:'always'});
+// Older WebKit implementations may still use the Italian min2 grouping
+// default. Insert a group separator only inside an ungrouped integer part.
+const fmt = (c) => currency.formatToParts((Number(c)||0)/100).map(p=>p.type==='integer'?p.value.replace(/\B(?=(\d{3})+(?!\d))/g,'.'):p.value).join('');
 const num = (c) => (Number(c)||0)/100;
 const now = new Date();
 const today = now.toISOString().slice(0,10);

@@ -182,6 +182,26 @@ try{
  assert.equal(repaired.accounts.filter(x=>x.label==='Conto prova').length,1);
  assert.equal(repaired.transactions.find(x=>x.id===oldId).amount_cents,100);
  console.log('PASS: legacy category repair and real account creation with empty optional initial balance');
+ // A recorded balance dated within the selected year must not be described
+ // as unset; keep the accounting anchor and the period opening distinct.
+ await owner.evaluate(()=>{location.hash='accounts';});
+ const savedCard=owner.locator('.account-card').filter({hasText:'Conto prova'});
+ await savedCard.getByRole('button',{name:'Modifica',exact:true}).click();
+ await owner.locator('#account-edit-form input[name=opening_on]').fill('2026-12-01');
+ await owner.locator('#account-edit-form input[name=opening_eur]').fill('2131,22');
+ await owner.locator('#account-edit-form button[type=submit]').click();
+ await owner.locator('#account-edit-form').waitFor({state:'hidden'});
+ await owner.locator('[data-period-year]').selectOption('2026');
+ await owner.locator('[data-period-mode=year]').click();
+ await savedCard.getByText('Saldo iniziale registrato',{exact:true}).waitFor();
+ assert.match(await savedCard.locator('.account-stats').innerText(),/2\.131,22\s*€/);
+ assert.match(await savedCard.innerText(),/Saldo di apertura al/);
+ assert.equal(await savedCard.getByText('Da impostare',{exact:true}).count(),0);
+ await waitUntil(async()=>owner.evaluate(async()=>{
+   const base=await window.QuadraBrowser.access('readonly',(s,done)=>{s.get('cloud-base').onsuccess=e=>done(e.target.result);});
+   return !!base?.state.accounts.some(x=>x.label==='Conto prova'&&x.opening_on==='2026-12-01'&&x.opening_cents===213122);
+ }),'Recorded opening balance not synchronized');
+ console.log('PASS: Italian thousands grouping and mid-period initial balance shown correctly');
  await owner.evaluate(()=>{location.hash='settings';});
  await owner.locator('[data-account-family-access]').click();
  const form=owner.locator('.modal-backdrop form');
@@ -364,6 +384,24 @@ try{
  await owner.locator('[data-cloud-members]').getByText(memberEmail,{exact:false}).waitFor({state:'visible'});
  await owner.locator('[data-cloud-close]').click();
  console.log('PASS: restart onboarding, reselect existing space and profile, preserve local archives, cloud data and members');
+ // Simulate the exact combination reported after replacing a test folder:
+ // old folder 404, current folder sharing 403. The current folder must work
+ // after the sharing problem is resolved, while history remains a warning.
+ shared.trashed=true;
+ mockDrive.nextShareError='insufficientFilePermissions';
+ await owner.locator('[data-account-cloud-files-connect]').click();
+ await owner.getByRole('button',{name:'Crea cartella',exact:true}).click();
+ const replacementConfirm=owner.getByRole('dialog',{name:'Cambiare cartella allegati?',exact:true});
+ await replacementConfirm.getByRole('button',{name:'Sì',exact:true}).click();
+ await owner.locator('[data-cloud-files-status]').getByText(/Cartella attuale:.*403.*insufficientFilePermissions/).waitFor();
+ assert.match(await owner.locator('[data-cloud-files-status]').innerText(),/Cartelle precedenti non verificabili:.*404/);
+ assert.ok(!(await owner.locator('[data-cloud-files-status]').innerText()).includes('private fixture detail'));
+ const replacement=[...mockDrive.files.values()].find(x=>x.name==='Quadra - Allegati cloud - Famiglia collaudo');
+ assert.ok(replacement&&!replacement.trashed);
+ await owner.locator('[data-account-cloud-files-share]').click();
+ await owner.locator('[data-cloud-files-status]').getByText(/Condivisioni Drive verificate: 1 collaboratori.*Cartelle precedenti non verificabili/).waitFor();
+ assert.ok(replacement.permissions.some(p=>p.emailAddress===memberEmail&&p.role==='writer'));
+ console.log('PASS: current-folder 403 diagnostic and successful reconnect despite historical 404');
  console.log('Cloud browser end-to-end test passed in local emulators.');
 }catch(e){
  for(const [name,page] of [['owner',owner],['member',member]])if(page){

@@ -51,6 +51,8 @@ export class CloudAttachments{
     const folder=await this.folder({owner:true}),desired=new Set(emails.map(normalizeInviteEmail));
     desired.delete(normalizeInviteEmail(this.user.email));
     const permissions=await this.permissions(folder.id);
+    const needsChanges=permissions.some(p=>p.role!=='owner'&&(!desired.has(normalizeInviteEmail(p.emailAddress))||p.role!=='writer'))||[...desired].some(email=>!permissions.some(p=>p.role==='writer'&&normalizeInviteEmail(p.emailAddress)===email));
+    if(needsChanges&&folder.capabilities?.canShare===false)throw Error('Google Drive non consente di modificare le condivisioni di questa cartella. Verifica la proprietà e le autorizzazioni direttamente in Drive.');
     for(const p of permissions){
       if(p.role==='owner')continue;
       this.check();

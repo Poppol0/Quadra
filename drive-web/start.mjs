@@ -644,7 +644,7 @@ async function cloudMembersDialog(user){
     }
   };
   function render(m,i){
-    list(m,box.querySelector('[data-cloud-members]'),x=>x.email,async x=>{await api.revoke(x.id);if(cloudFilesConfig){try{await shareCloudFiles(user);}catch(e){result.textContent='Accesso Quadra revocato; condivisione Drive da aggiornare nelle Impostazioni. '+errText(e);}}},'Revoca accesso');
+    list(m,box.querySelector('[data-cloud-members]'),x=>x.email,async x=>{await api.revoke(x.id);if(cloudFilesConfig){try{await shareCloudFiles(user,{strictHistory:true});}catch(e){result.textContent='Accesso Quadra revocato; condivisione Drive da aggiornare nelle Impostazioni. '+errText(e);}}},'Revoca accesso');
     list(i.filter(x=>x.acceptedBy===null),box.querySelector('[data-cloud-invites]'),x=>x.email,x=>api.cancel(x.id),'Annulla invito');
   }
   async function refresh(){const r=await api.list();if(overlay.isConnected)render(r.members,r.invites);}
@@ -802,7 +802,17 @@ async function connectCloudFiles(user,s){
     }
     if(!guard())return;
     if(cloudBackupConfig?.folderId===folder.id)throw Error('La cartella allegati deve restare separata dai backup.');
-    const verified=await verifyCloudFolder(attachmentDrive,{folderId:folder.id,space:s.spaceId,kind:'attachment',current:previous,guard});
+    const verify=()=>verifyCloudFolder(attachmentDrive,{folderId:folder.id,space:s.spaceId,kind:'attachment',current:previous,guard});
+    let verified;
+    try{verified=await verify();}
+    catch(e){
+      if(choice!=='current'||![403,404].includes(e.status))throw e;
+      if(!guard()||!await ask('Autorizza la cartella attuale','Google Drive non rende accessibile la cartella memorizzata. Se esiste ancora, selezionala nel selettore Google Drive. In alternativa annulla e scegli una nuova cartella.',[['Annulla',false],['Seleziona cartella',true]]))throw e;
+      await attachmentDrive.prepare();const selected=await attachmentDrive.pick('folder');
+      if(!selected||!guard())return;
+      if(selected.id!==folder.id)throw Error('Seleziona la cartella attuale oppure scegli esplicitamente una nuova destinazione.');
+      verified=await verify();
+    }
     await attachmentDrive.json('files/'+encodeURIComponent(folder.id)+'?fields=id,writersCanShare',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({writersCanShare:false})});
     cloudFilesConfig=await cloudFilesDirectory.configure({folderId:verified.id,folderName:verified.name,account:identity.permissionId},{replaceFolderId:previous?.folderId});
   }else{
@@ -830,18 +840,32 @@ async function connectCloudFiles(user,s){
   filesStatus('Drive allegati collegato.');
   if(owner)await shareCloudFiles(user);
 }
-async function shareCloudFiles(user){
+async function shareCloudFiles(user,{strictHistory=false}={}){
   if(cloudSession.role!=='owner')throw Error('Solo il proprietario gestisce gli accessi.');
-  const stamp=epoch,api=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp),activeSettings.spaceId),service=filesService();
+  const stamp=epoch,api=cloudAccess(getFirestore(firebaseApp),user,()=>current(user,stamp),activeSettings.spaceId);
+  const latest=await cloudFilesDirectory.read();
+  if(!current(user,stamp)||!filesGuard())throw Error('Sessione terminata.');
+  if(!latest)throw Error('Configura prima la cartella allegati.');
+  cloudFilesConfig=latest;cloudFilesView.folderName=latest.folderName;
   const {members}=await api.list(),emails=members.map(m=>m.email);
-  const history=await cloudFilesDirectory.history(),failures=[];
-  let count=0;
-  for(const entry of [cloudFilesConfig,...history.filter(x=>x.folderId!==cloudFilesConfig.folderId)]){
-    try{const n=await filesService(entry).reconcile(emails);if(entry.folderId===cloudFilesConfig.folderId)count=n;}
-    catch(e){failures.push(entry.folderName+': '+errText(e));}
+  let count=0,currentFailure=null;const warnings=[];
+  try{count=await filesService(latest).reconcile(emails);}
+  catch(e){currentFailure=errText(e);}
+  // Old folders are checked separately. A 404 may mean a missing folder or
+  // missing authorization: do not claim deletion or silently ignore it
+  // during revocation, but don't mark the working current folder as failed.
+  let history=[];
+  try{history=await cloudFilesDirectory.history();}
+  catch(e){warnings.push('Storico cartelle: '+errText(e));}
+  for(const entry of history.filter(x=>x.folderId!==latest.folderId)){
+    try{await filesService(entry).reconcile(emails);}
+    catch(e){warnings.push(entry.folderName+': '+errText(e));}
   }
-  if(failures.length)throw Error('Condivisioni Drive da verificare: '+failures.join(' · '));
-  filesStatus('Condivisioni Drive verificate: '+count+' collaboratori.');
+  const oldWarning=warnings.length?' Cartelle precedenti non verificabili: '+warnings.join(' · ')+'. Se esistono ancora, controlla i relativi accessi direttamente in Drive.':'';
+  if(currentFailure)throw Error('Cartella attuale: '+currentFailure+oldWarning);
+  const status='Condivisioni Drive verificate: '+count+' collaboratori.'+oldWarning;
+  filesStatus(status);
+  if(strictHistory&&warnings.length)throw Error(status);
 }
 async function openCloudDocument(id){
   const service=filesService(),record=await store.current();
