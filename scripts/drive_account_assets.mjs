@@ -42,6 +42,12 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   // A selected family profile is a default payer, not a permission or an audit identity.
   app=swap(app,"owner:familyMembers()[0]?.name||'Famiglia'","owner:(familyMembers().find(m=>m.id===window.QuadraActiveMemberId)||familyMembers()[0])?.name||'Famiglia'");
   app=swap(app,"a.owner===familyMembers()[0]?.name","a.owner===(familyMembers().find(m=>m.id===window.QuadraActiveMemberId)||familyMembers()[0])?.name");
+  // Fix only generated account/PWA UI; keep the standalone desktop source.
+  app=swap(app,"async function persistLocal(){\n  await fetchJSON","async function persistLocal(){\n  window.QuadraData.normalizeCategories(state);\n  await fetchJSON");
+  app=swap(app,"function defaultCategory(name){return (state.categories||[]).find(c=>c.name===name)?.id||'Da classificare';}","function defaultCategory(name){return (state.categories||[]).find(c=>c.name===name)?.id||(state.categories||[]).find(c=>c.name==='Da classificare')?.id||'Da classificare';}");
+  const oldCatalogStart=app.indexOf("async function addMissingLegacyCategories(){"),oldCatalogEnd=app.indexOf("async function ensureCategoryCatalog(){",oldCatalogStart);
+  if(oldCatalogStart<0||oldCatalogEnd<oldCatalogStart)throw Error('Legacy category adapter missing');
+  app=app.slice(0,oldCatalogStart)+"async function addMissingLegacyCategories(){return window.QuadraData.normalizeCategories(state);}\n"+app.slice(oldCatalogEnd);
   app=adaptAccountUI(app);
   // Cloud files are retrieved only on an explicit click, never as background thumbnails.
   app=swap(app,"a.mime_type.startsWith('image/')?`<img loading=","a.mime_type.startsWith('image/')&&!window.QuadraCloudPilot?`<img loading=");

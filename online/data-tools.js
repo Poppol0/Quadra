@@ -23,6 +23,67 @@
   const require = (condition,message) => { if (!condition) throw new Error(message); };
   const tags = ['scontrino','ricevuta','garanzia','documento','altro'];
   const textLength = value => new TextEncoder().encode(value).length;
+  // Legacy movements can carry a human-readable category instead of its ID.
+  // Never use that label verbatim as a Firestore document ID. Plan the repair
+  // before changing any rows; preserve valid IDs, names, groups and references.
+  function normalizeCategories(state) {
+    require(Array.isArray(state?.categories),'Catalogo categorie non valido');
+    const original=new Map(),unique=[],aliases=new Map(),edits=[];
+    let changed=false;
+    for(const row of state.categories){
+      require(row&&typeof row==='object'&&!Array.isArray(row)&&nonempty(row.id)&&nonempty(row.name)&&nonempty(row.group),'Categoria senza identificativo, nome o gruppo: verifica il catalogo');
+      const old=original.get(row.id);
+      if(old){
+        require(JSON.stringify(canonical(old))===JSON.stringify(canonical(row)),'Due categorie diverse hanno lo stesso identificativo: verifica il catalogo prima di salvare');
+        changed=true;continue;
+      }
+      original.set(row.id,row);unique.push(row);
+    }
+    const used=new Set(unique.filter(c=>idOK(c.id)).map(c=>c.id)),byId=new Map(),byName=new Map(),next=[];
+    // Deterministic, bounded identifier. This is not a security hash; handle
+    // every collision explicitly, including IDs already assigned by the user.
+    function allocate(raw){
+      let hash=0xcbf29ce484222325n;
+      for(const byte of new TextEncoder().encode(raw)){hash=BigInt.asUintN(64,(hash^BigInt(byte))*0x100000001b3n);}
+      const base='legacy-'+hash.toString(16).padStart(16,'0');
+      let id=base,n=1;while(used.has(id))id=base+'-'+n++;
+      used.add(id);return id;
+    }
+    function add(row){
+      next.push(row);byId.set(row.id,row);used.add(row.id);
+      const list=byName.get(row.name)||[];list.push(row);byName.set(row.name,list);
+    }
+    for(const row of unique){
+      if(idOK(row.id)){add(row);continue;}
+      const id=allocate(row.id);aliases.set(row.id,id);add({...row,id});changed=true;
+    }
+    for(const section of ['transactions','recurring','payment_plans','budgets','import_rules','goals']){
+      if(!Array.isArray(state[section]))continue;
+      for(const row of state[section]){
+        const raw=row?.category;
+        if(typeof raw!=='string'||!raw.trim()||byId.has(raw))continue;
+        let id=aliases.get(raw);
+        if(!id){
+          const matches=byName.get(raw)||[];
+          if(matches.length===1)id=matches[0].id;
+          else{
+            id=idOK(raw)&&!used.has(raw)?raw:allocate(raw);
+            add({id,name:raw,group:'Categorie importate',origin:'importata'});
+          }
+          aliases.set(raw,id);
+        }
+        if(id!==raw){edits.push([row,id]);changed=true;}
+        else if(!original.has(id))changed=true;
+      }
+    }
+    require(next.length<=collections.categories,'Troppe categorie: verifica il catalogo prima di salvare');
+    if(changed||next.length!==state.categories.length){
+      state.categories=next;
+      for(const [row,id] of edits)row.category=id;
+      return true;
+    }
+    return false;
+  }
   function validate(state) {
     require(state && typeof state === 'object' && !Array.isArray(state) &&
       ['quadra-family-v1','nido-family-v1'].includes(state.format),'Formato archivio non compatibile');
@@ -230,5 +291,5 @@
     })).filter(row => row.cells.some(x => x.trim()));
     return { file_type: xlsx ? 'xlsx' : 'csv', sheet, sheets: book.SheetNames, rows, truncated: grid.length > 12000 };
   }
-  window.QuadraData = { validate, migrateLegacy, documents, mime, backup, restore, parseImport, sha, fingerprint };
+  window.QuadraData = { validate, normalizeCategories, migrateLegacy, documents, mime, backup, restore, parseImport, sha, fingerprint };
 })();

@@ -152,6 +152,36 @@ try{
  await waitSynced(owner,{initial:true});
  assert.equal((await current(owner)).state.members.length,2);
  console.log('PASS: owner initializes real application template and family');
+ // Older releases allowed a textual category reference in a transaction.
+ // Reopen that valid historical archive, then create a bank account exactly
+ // as a user would, with no initial balance or date.
+ const oldId='legacy-catalog-test',rawCategory='Spese di prova / casa';
+ const legacySaved=await owner.evaluate(async({oldId,rawCategory})=>{
+   const s=await window.QuadraBrowser.load();
+   s.transactions.push({id:oldId,occurred_on:'2026-12-05',amount_cents:100,kind:'expense',owner:'Proprietario Test',merchant:'Categoria storica',category:rawCategory});
+   const r=await fetch('/api/state',{method:'PUT',body:JSON.stringify(s)});return {ok:r.ok,error:(await r.json()).error};
+ },{oldId,rawCategory});
+ assert.ok(legacySaved.ok,legacySaved.error);
+ await waitSynced(owner,{id:oldId,cents:100});
+ await owner.reload();await owner.locator('[data-account-drive]').waitFor();
+ await waitUntil(async()=>owner.evaluate(async({oldId,rawCategory})=>{
+   const c=await window.QuadraBrowser.current();
+   const t=c.state.transactions.find(x=>x.id===oldId);
+   return !!t&&t.category!==rawCategory&&c.state.categories.some(x=>x.id===t.category&&x.name===rawCategory);
+ },{oldId,rawCategory}),'Legacy category not repaired');
+ await owner.evaluate(()=>{location.hash='accounts';});
+ await owner.getByRole('button',{name:'Nuovo conto',exact:true}).click();
+ await owner.locator('#account-edit-form input[name=label]').fill('Conto prova');
+ await owner.locator('#account-edit-form button[type=submit]').click();
+ await owner.locator('#account-edit-form').waitFor({state:'hidden'});
+ await waitUntil(async()=>owner.evaluate(async()=>{
+   const base=await window.QuadraBrowser.access('readonly',(s,done)=>{s.get('cloud-base').onsuccess=e=>done(e.target.result);});
+   return !!base?.state.accounts.some(x=>x.label==='Conto prova'&&x.opening_on===''&&x.opening_cents===null);
+ }),'Account not synchronized after category repair');
+ const repaired=(await current(owner)).state;
+ assert.equal(repaired.accounts.filter(x=>x.label==='Conto prova').length,1);
+ assert.equal(repaired.transactions.find(x=>x.id===oldId).amount_cents,100);
+ console.log('PASS: legacy category repair and real account creation with empty optional initial balance');
  await owner.evaluate(()=>{location.hash='settings';});
  await owner.locator('[data-account-family-access]').click();
  const form=owner.locator('.modal-backdrop form');

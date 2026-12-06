@@ -1,0 +1,44 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {splitCloud} from './cloud-model.mjs';
+const sandbox={window:{},TextEncoder,TextDecoder};
+runInNewContext(readFileSync(new URL('../online/data-tools.js',import.meta.url),'utf8'),sandbox);
+const {normalizeCategories,validate}=sandbox.window.QuadraData;
+const template=JSON.parse(readFileSync(new URL('../desktop/assets/templates/archivio_iniziale.json',import.meta.url),'utf8'));
+const state=()=>({...structuredClone(template),members:[{id:'member-1',name:'Andrea',active:true}],accounts_initialized:true});
+test('clean archive and account creation require no category changes',()=>{
+ const s=state(),before=structuredClone(s.categories);
+ s.accounts.push({id:'account-1',label:'prova',type:'bank',owner:'Andrea',account_kind:'personal',opening_on:'',opening_cents:null,active:true});
+ assert.equal(normalizeCategories(s),false);validate(s);splitCloud(s);assert.deepEqual(s.categories,before);
+});
+test('repair legacy category labels, preserve references across every section, keep account data',()=>{
+ const s=state(),legacy='Spese di prova / casa';
+ s.categories.push({id:legacy,name:'Spese casa personalizzate',group:'Prove',origin:'importata'});
+ s.categories.push({...s.categories[0]});
+ const t={id:'tx-1',occurred_on:'2026-12-05',amount_cents:500,kind:'expense',owner:'Andrea',category:legacy};
+ s.transactions.push(t,{...t,id:'tx-2',category:'Da classificare'},{...t,id:'tx-3',category:'Riparazioni – vecchia etichetta'});
+ s.recurring.push({id:'rec-1',amount_cents:500,frequency:'monthly',category:legacy});
+ s.budgets.push({id:'budget-1',category:legacy,amount_cents:500});
+ s.import_rules.push({id:'rule-1',category:legacy,pattern:'Test'});
+ s.goals.push({id:'goal-1',category:legacy});
+ s.payment_plans.push({id:'plan-1',category:legacy,installment_count:2,paid_before:0,amount_cents:500,first_due_on:'2026-12-05',owner:'Andrea'});
+ s.accounts.push({id:'account-1',label:'prova',type:'bank',owner:'Andrea',account_kind:'personal',opening_on:'',opening_cents:null});
+ assert.throws(()=>validate(s),/ID non valido o duplicato in categories/);
+ const copy=structuredClone(s);assert.equal(normalizeCategories(s),true);assert.equal(normalizeCategories(copy),true);
+ assert.equal(JSON.stringify(s),JSON.stringify(copy),'IDs deterministic across devices');
+ const cat=s.categories.find(c=>c.name==='Spese casa personalizzate');
+ assert.match(cat.id,/^legacy-[a-f0-9]{16}$/);assert.equal(cat.group,'Prove');
+ for(const section of ['transactions','recurring','budgets','payment_plans','import_rules','goals'])assert.equal(s[section][0].category,cat.id);
+ assert.equal(s.transactions[1].category,'base-075');assert.match(s.transactions[2].category,/^legacy-/);
+ assert.equal(s.accounts[0].label,'prova');assert.equal(s.transactions[0].amount_cents,500);
+ assert.equal(s.categories.length,78);assert.equal(normalizeCategories(s),false);
+ validate(s);splitCloud(s);
+});
+test('do not silently discard conflicting categories with the same ID',()=>{
+ const s=state();s.categories.push({...s.categories[0],name:'Categoria diversa'});
+ const before=JSON.stringify(s);
+ assert.throws(()=>normalizeCategories(s),/Due categorie diverse/);
+ assert.equal(JSON.stringify(s),before);
+});
