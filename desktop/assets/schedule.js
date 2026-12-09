@@ -1,13 +1,35 @@
 'use strict';
 // Quadra 1.5 - registro unico e calendario locale delle scadenze.
 // Il calendario e' una proiezione: non crea addebiti ne' modifica saldi bancari.
-const QUADRA_SCHEDULE_TYPES={all:'Tutte',subscription:'Abbonamenti',financing:'Finanziamenti',installment:'Piani a rate',other:'Altre ricorrenze'};
+// Classification is independent of payment references and does not migrate stored records.
+const SCHEDULE_TYPES={
+ subscription:['Abbonamento','Abbonamenti'], financing:['Finanziamento','Finanziamenti'],
+ mortgage:['Mutuo','Mutui'], installment:['Rateizzazione','Rateizzazioni'],
+ utility:['Utenza','Utenze'], insurance:['Assicurazione','Assicurazioni'],
+ rent:['Affitto e locazione','Affitti e locazioni'], tax:['Imposte e tributi','Imposte e tributi'],
+ savings:['Risparmio e investimento','Risparmio e investimenti'],
+ transfer:['Trasferimento periodico','Trasferimenti periodici'], other:['Altra ricorrenza','Altre ricorrenze']
+};
+const QUADRA_SCHEDULE_TYPES={all:'Tutte',...Object.fromEntries(Object.entries(SCHEDULE_TYPES).map(([k,v])=>[k,v[1]]))};
 function scheduleType(r){
-  if(r.schedule_type==='subscription'||r.schedule_type==='financing'||r.schedule_type==='other')return r.schedule_type;
-  if(isSubscription(r))return 'subscription';
-  const name=String(r.title||'')+' '+categoryLabel(r.category,true);
-  return /finanziament|mutuo|prestito|cofidis|agos|credito|leasing|rata (auto|casa)|auto bank/i.test(name)?'financing':'other';
+ const raw=String(r.schedule_type||'').trim().toLowerCase();
+ const aliases={abbonamento:'subscription',finanziamento:'financing',mutuo:'mortgage',rateizzazione:'installment',plan:'installment',payment_plan:'installment',dilazione:'installment',deferral:'installment',dilazione_di_pagamento:'installment','dilazione di pagamento':'installment','piano a rate':'installment',piano_a_rate:'installment',ricorrenza:'other','altra ricorrenza':'other'};
+ if(Object.hasOwn(SCHEDULE_TYPES,raw))return raw;
+ if(Object.hasOwn(aliases,raw))return aliases[raw];
+ if(isSubscription(r))return 'subscription';
+ const name=String(r.title||'')+' '+categoryLabel(r.category,true);
+ if(/mutuo/i.test(name))return 'mortgage';
+ return /finanziament|prestito|cofidis|agos|credito|leasing|rata (auto|casa)|auto bank/i.test(name)?'financing':'other';
 }
+function paymentPlanType(p){const t=scheduleType({schedule_type:p.schedule_type||'installment'});return ['installment','financing','mortgage'].includes(t)?t:'installment';}
+function scheduleTypeOptions(current){return Object.entries(SCHEDULE_TYPES).map(([k,v])=>`<option value="${k}" ${k===current?'selected':''}>${v[0]}</option>`).join('');}
+const RECURRING_FREQUENCIES={weekly:['Settimanale','settimana'],monthly:['Mensile','mese'],bimonthly:['Bimestrale','2 mesi'],quarterly:['Trimestrale','trimestre'],semiannual:['Semestrale','semestre'],yearly:['Annuale','anno'],custom:['Personalizzata','periodo']};
+function recurrenceInterval(r){return ({monthly:1,bimonthly:2,quarterly:3,semiannual:6,yearly:12})[r.frequency]||(r.frequency==='custom'?Math.min(120,Math.max(1,Number(r.interval_months)||1)):1);}
+function recurrenceFrequencyLabel(r){return r.frequency==='custom'?`Ogni ${recurrenceInterval(r)} mesi`:(RECURRING_FREQUENCIES[r.frequency]||RECURRING_FREQUENCIES.monthly)[0];}
+function recurrenceUnit(r){return r.frequency==='custom'?`${recurrenceInterval(r)} mesi`:(RECURRING_FREQUENCIES[r.frequency]||RECURRING_FREQUENCIES.monthly)[1];}
+function recurrenceFrequencyOptions(current){return Object.entries(RECURRING_FREQUENCIES).map(([k,v])=>`<option value="${k}" ${k===current?'selected':''}>${v[0]}</option>`).join('');}
+function recurrenceSlot(r,date){return r.frequency==='yearly'?date.slice(0,4):r.frequency==='weekly'?date:date.slice(0,7);}
+function recurrenceMovementKind(r){return r.schedule_type==='transfer'?'transfer':r.schedule_type==='savings'?'investment':'expense';}
 function scheduleStartEnd(month){
   const [y,m]=month.split('-').map(Number),first=new Date(Date.UTC(y,m-1,1));
   const prev=(first.getUTCDay()+6)%7;
@@ -27,7 +49,7 @@ function scheduleEvents(from,to){
     for(const date of getCalendarOccurrences(r,from,to)){
       // A paused record is kept for historical reference but does not predict future debts.
       if(!paymentIsActive(r)&&date>=today)continue;
-      const slot=r.frequency==='yearly'?date.slice(0,4):date.slice(0,7);
+      const slot=recurrenceSlot(r,date);
       const ref={kind:'recurring',id:r.id,slot};
       const linked=paymentLinkedTx(ref);
       const monitored=!!r.track_payments&&date>=(r.track_from||r.start_on||today);
@@ -35,22 +57,22 @@ function scheduleEvents(from,to){
       items.push({kind:'recurring',id:r.id,slot,date,title:r.title,owner:r.owner,category:r.category,amount_cents:r.amount_cents,type,status,linked:!!linked,confirmable:!!r.track_payments&&monitored&&paymentIsActive(r),note:r.note||''});
     }
   }
-  if(ui.scheduleFilter==='all'||ui.scheduleFilter==='installment'){
+  {
     for(const p of (state.payment_plans||[])){
-      if(!allowed(p.owner))continue;
+      if(!allowed(p.owner)||(ui.scheduleFilter!=='all'&&ui.scheduleFilter!==paymentPlanType(p)))continue;
       for(const d of planDates(p)){
         if(d.date<from||d.date>to||(!paymentIsActive(p)&&d.date>=today))continue;
         const slot=String(d.number),linked=paymentLinkedTx({kind:'payment_plan',id:p.id,slot});
         const declared=d.number<=Number(p.paid_before||0);
         const status=linked?'confirmed':declared?'declared':d.date<today?'unconfirmed':'upcoming';
-        items.push({kind:'payment_plan',id:p.id,slot,date:d.date,title:p.title,owner:p.owner,category:p.category,amount_cents:p.amount_cents,type:'installment',number:d.number,total:p.installment_count,status,linked:!!linked,confirmable:!linked&&!declared&&paymentIsActive(p),note:p.note||''});
+        items.push({kind:'payment_plan',id:p.id,slot,date:d.date,title:p.title,owner:p.owner,category:p.category,amount_cents:p.amount_cents,type:paymentPlanType(p),number:d.number,total:p.installment_count,status,linked:!!linked,confirmable:!linked&&!declared&&paymentIsActive(p),note:p.note||''});
       }
     }
   }
   return items.sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title)||a.id.localeCompare(b.id));
 }
 const scheduleBadge={confirmed:'Confermato',declared:'Già pagata (indicata)',unconfirmed:'Da verificare',historical:'Storico previsto',upcoming:'In programma'};
-function scheduleTypeLabel(x){return {subscription:'Abbonamento',financing:'Finanziamento',installment:'Piano a rate',other:'Ricorrenza'}[x]||'Ricorrenza';}
+function scheduleTypeLabel(x){return SCHEDULE_TYPES[x]?.[0]||'Altra ricorrenza';}
 function scheduleFiltersHtml(){return `<div class="qs-filters" role="group" aria-label="Filtra tipo scadenza">${Object.entries(QUADRA_SCHEDULE_TYPES).map(([k,label])=>`<button class="chip ${ui.scheduleFilter===k?'selected':''}" data-schedule-filter="${k}" aria-pressed="${ui.scheduleFilter===k}">${label}</button>`).join('')}</div>`;}
 function scheduleCalendar(events,month){
   const range=scheduleStartEnd(month),[y,m]=month.split('-').map(Number);
@@ -83,13 +105,13 @@ function scheduleEventRow(e){
 function scheduleRegistry(){
   const matchType=x=>ui.scheduleFilter==='all'||ui.scheduleFilter===x;
   const recurring=state.recurring.filter(r=>(ui.owner==='Famiglia'||r.owner===ui.owner)&&matchType(scheduleType(r))).sort((a,b)=>a.title.localeCompare(b.title,'it'));
-  const plans=(state.payment_plans||[]).filter(p=>(ui.owner==='Famiglia'||p.owner===ui.owner)&&matchType('installment')).sort((a,b)=>a.title.localeCompare(b.title,'it'));
+  const plans=(state.payment_plans||[]).filter(p=>(ui.owner==='Famiglia'||p.owner===ui.owner)&&matchType(paymentPlanType(p))).sort((a,b)=>a.title.localeCompare(b.title,'it'));
   const recs=recurring.map(r=>{
    const t=scheduleType(r),known=calendarDateKnown(r);
-   return `<div class="qs-reg-row"><span class="qs-reg-symbol">${icon(t==='subscription'?'calendar-check':t==='financing'?'wallet':'repeat',19)}</span><div class="qs-reg-main"><strong>${esc(r.title)}</strong><span>${scheduleTypeLabel(t)} · ${esc(r.owner)} · ${r.frequency==='yearly'?'Annuale':'Mensile'}${known?' · giorno '+r.due_day:' · data da verificare'}${r.end_on?' · fino al '+formatDate(r.end_on):''}</span></div><span class="qs-reg-price">${fmt(r.amount_cents)}<small>/${r.frequency==='yearly'?'anno':'mese'}</small></span><label class="pay-track" title="Genera movimenti previsti da confermare"><input type="checkbox" data-track-rec="${esc(r.id)}" ${r.track_payments?'checked':''} ${!known?'disabled':''}><span>Monitora</span></label><button class="tiny-btn" data-edit-rec="${esc(r.id)}" title="Modifica" aria-label="Modifica ${esc(r.title)}">${icon('edit',16)}</button><button class="tiny-btn qs-trash" data-delete-schedule="recurring|${esc(r.id)}" title="Elimina" aria-label="Elimina ${esc(r.title)}">${icon('trash',16)}</button></div>`;
+   return `<div class="qs-reg-row"><span class="qs-reg-symbol">${icon(({subscription:'calendar-check',financing:'wallet',mortgage:'home',installment:'credit-card',utility:'zap',insurance:'shield',rent:'home',tax:'receipt',savings:'wallet',transfer:'repeat'})[t]||'repeat',19)}</span><div class="qs-reg-main"><strong>${esc(r.title)}</strong><span>${scheduleTypeLabel(t)} · ${esc(r.owner)} · ${recurrenceFrequencyLabel(r)}${known?(r.frequency==='weekly'?' · dal '+formatDate(r.start_on):' · giorno '+r.due_day):' · data da verificare'}${r.end_on?' · fino al '+formatDate(r.end_on):''}</span></div><span class="qs-reg-price">${fmt(r.amount_cents)}${r.amount_type==='variable'?' <small>stimato</small>':''}<small>/${recurrenceUnit(r)}</small></span><label class="pay-track" title="Genera movimenti previsti da confermare"><input type="checkbox" data-track-rec="${esc(r.id)}" ${r.track_payments?'checked':''} ${!known?'disabled':''}><span>Monitora</span></label><button class="tiny-btn" data-edit-rec="${esc(r.id)}" title="Modifica" aria-label="Modifica ${esc(r.title)}">${icon('edit',16)}</button><button class="tiny-btn qs-trash" data-delete-schedule="recurring|${esc(r.id)}" title="Elimina" aria-label="Elimina ${esc(r.title)}">${icon('trash',16)}</button></div>`;
   }).join('');
-  const installments=plans.map(p=>{const s=paymentPlanStatus(p);return `<div class="qs-reg-row"><span class="qs-reg-symbol">${icon('credit-card',19)}</span><div class="qs-reg-main"><strong>${esc(p.title)}</strong><span>Piano a rate · ${esc(p.owner)} · ${s.settled}/${s.total} saldate · ${s.next?'Prossima '+formatDate(s.next.date):'Completato'}</span></div><span class="qs-reg-price">${fmt(p.amount_cents)}<small>/rata</small></span><button class="tiny-btn" data-edit-plan="${esc(p.id)}" title="Modifica" aria-label="Modifica ${esc(p.title)}">${icon('edit',16)}</button><button class="tiny-btn qs-trash" data-delete-schedule="payment_plans|${esc(p.id)}" title="Elimina" aria-label="Elimina ${esc(p.title)}">${icon('trash',16)}</button></div>`;}).join('');
-  return `<article class="card qs-register"><div class="card-top"><div><h2>Tutti gli impegni</h2><p class="subheading">Abbonamenti, finanziamenti, piani a rate e altre ricorrenze. Modifica o elimina ogni voce.</p></div><span class="badge soft">${recurring.length+plans.length} voci</span></div><div class="qs-reg-list">${recs+installments||'<div class="empty">Nessuna voce per questo filtro. Puoi crearne una dal pulsante in alto.</div>'}</div><p class="form-hint" style="margin-top:18px">Se elimini un piano o una ricorrenza, le spese bancarie già confermate rimangono in Movimenti. Per conservare le scadenze passate senza prevederne di nuove, imposta una data di termine.</p></article>`;
+  const installments=plans.map(p=>{const s=paymentPlanStatus(p);return `<div class="qs-reg-row"><span class="qs-reg-symbol">${icon('credit-card',19)}</span><div class="qs-reg-main"><strong>${esc(p.title)}</strong><span>${scheduleTypeLabel(paymentPlanType(p))} · ${esc(p.owner)} · ${s.settled}/${s.total} saldate · ${s.next?'Prossima '+formatDate(s.next.date):'Completato'}</span></div><span class="qs-reg-price">${fmt(p.amount_cents)}<small>/rata</small></span><button class="tiny-btn" data-edit-plan="${esc(p.id)}" title="Modifica" aria-label="Modifica ${esc(p.title)}">${icon('edit',16)}</button><button class="tiny-btn qs-trash" data-delete-schedule="payment_plans|${esc(p.id)}" title="Elimina" aria-label="Elimina ${esc(p.title)}">${icon('trash',16)}</button></div>`;}).join('');
+  return `<article class="card qs-register"><div class="card-top"><div><h2>Tutti gli impegni</h2><p class="subheading">Tutte le tipologie di impegno periodico e rateizzazione. Modifica o elimina ogni voce.</p></div><span class="badge soft">${recurring.length+plans.length} voci</span></div><div class="qs-reg-list">${recs+installments||'<div class="empty">Nessuna voce per questo filtro. Puoi crearne una dal pulsante in alto.</div>'}</div><p class="form-hint" style="margin-top:18px">Se elimini un piano o una ricorrenza, le spese bancarie già confermate rimangono in Movimenti. Per conservare le scadenze passate senza prevederne di nuove, imposta una data di termine.</p></article>`;
 }
 function renderQuadraSchedule(){
   const month=ui.scheduleMonth||presentMonth,range=scheduleStartEnd(month),events=scheduleEvents(range.from,range.to);
@@ -99,7 +121,7 @@ function renderQuadraSchedule(){
   const unknown=activeRecs.filter(r=>!calendarDateKnown(r)&&(ui.scheduleFilter==='all'||ui.scheduleFilter===scheduleType(r)));
   const due=monthEvents.filter(e=>e.status==='unconfirmed').length,done=monthEvents.filter(e=>e.status==='confirmed'||e.status==='declared').length;
   return `${pageHead('Scadenze e rate','Il calendario unico per abbonamenti, finanziamenti, acquisti dilazionati e addebiti ricorrenti.',`<button class="btn ghost" data-action="export-calendar">${icon('download',15)} Esporta su Google Calendar</button>`)}${selectOwner()}
-   <div class="qs-toolbar"><div><strong>Aggiungi un impegno</strong><p class="form-hint">Le scadenze previste non incidono sul saldo finché non confermi il pagamento.</p></div><div class="qs-actions"><button class="btn primary sm" data-action="add-subscription">${icon('plus',15)} Abbonamento</button><button class="btn sm" data-action="schedule-add-financing">${icon('plus',15)} Finanziamento</button><button class="btn sm" data-action="add-payment-plan">${icon('plus',15)} Piano a rate</button><button class="btn ghost sm" data-action="schedule-add-other">${icon('plus',15)} Altra ricorrenza</button></div></div>
+   <div class="qs-toolbar"><div><strong>Aggiungi un impegno</strong><p class="form-hint">Le scadenze previste non incidono sul saldo finché non confermi il pagamento.</p></div><div class="qs-actions"><button class="btn primary sm" data-action="schedule-add-other">${icon('plus',15)} Nuova ricorrenza</button><button class="btn sm" data-action="add-payment-plan">${icon('plus',15)} Rateizzazione (numero di rate)</button></div></div>
    ${scheduleFiltersHtml()}
    <div class="grid kpis qs-stats">${kpi('Scadenze del mese',String(monthEvents.length),formatMonth(month),'calendar-check','accent')}${kpi('Impegni programmati',fmt(monthEvents.reduce((s,e)=>s+Number(e.amount_cents||0),0)),'Non sono tutti pagamenti effettivi','wallet')}${kpi('Già confermate',String(done),'Pagamento registrato o dichiarato','check')}${kpi('Passate da verificare',String(due),'Nel mese selezionato','alert-circle',due?'negative':'')}</div>
    ${scheduleCalendar(events,month)}

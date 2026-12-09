@@ -342,8 +342,14 @@ func validate(data map[string]any) error {
 		if _, ok := nint(a["amount_cents"]); !ok {
 			return errors.New("importo ricorrenza non valido")
 		}
-		if !strings.Contains("|monthly|yearly|", "|"+str(a["frequency"])+"|") {
+		if !strings.Contains("|weekly|monthly|bimonthly|quarterly|semiannual|yearly|custom|", "|"+str(a["frequency"])+"|") {
 			return errors.New("frequenza ricorrenza non valida")
+		}
+		if str(a["frequency"]) == "custom" {
+			n, ok := nint(a["interval_months"])
+			if !ok || n < 1 || n > 120 {
+				return errors.New("intervallo ricorrenza non valido")
+			}
 		}
 	}
 	plans := arr(data["payment_plans"])

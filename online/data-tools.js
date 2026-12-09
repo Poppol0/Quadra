@@ -134,7 +134,10 @@
       require(accounts.has(s.account_id) && dateOK(s.period_start) && dateOK(s.period_end) && integer(s.opening_cents) && integer(s.closing_cents),'Estratto conto non valido');
       if (s.document != null) documentMeta(s.document,true);
     }
-    for (const r of state.recurring) require(integer(r.amount_cents) && ['monthly','yearly'].includes(r.frequency),'Ricorrenza non valida');
+    for (const r of state.recurring) {
+      require(integer(r.amount_cents) && ['weekly','monthly','bimonthly','quarterly','semiannual','yearly','custom'].includes(r.frequency),'Ricorrenza non valida');
+      if (r.frequency === 'custom') require(integer(r.interval_months) && r.interval_months >= 1 && r.interval_months <= 120,'Intervallo ricorrenza non valido');
+    }
     for (const p of state.payment_plans) {
       require(integer(p.installment_count) && p.installment_count >= 2 && p.installment_count <= 240 && integer(p.paid_before) && p.paid_before >= 0 && p.paid_before <= p.installment_count && integer(p.amount_cents) && p.amount_cents >= 1 && dateOK(p.first_due_on) && names.has(p.owner) && validAccount(p.account_id),'Piano a rate non valido');
     }

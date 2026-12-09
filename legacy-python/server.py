@@ -134,8 +134,10 @@ def validate(payload):
                     if type(att.get('size')) is not int or not (0 < att['size'] <= MAX_FILE):
                         raise ValueError('Dimensione allegato non valida')
             if key == 'recurring':
-                if type(row.get('amount_cents')) is not int or row.get('frequency') not in ('monthly', 'yearly'):
+                if type(row.get('amount_cents')) is not int or row.get('frequency') not in ('weekly', 'monthly', 'bimonthly', 'quarterly', 'semiannual', 'yearly', 'custom'):
                     raise ValueError('Ricorrenza non valida')
+                if row.get('frequency') == 'custom' and (type(row.get('interval_months')) is not int or not 1 <= row['interval_months'] <= 120):
+                    raise ValueError('Intervallo ricorrenza non valido')
     cats = payload.get('categories', [])
     if not isinstance(cats, list) or len(cats) > 500:
         raise ValueError('Catalogo categorie non valido')

@@ -177,8 +177,8 @@ const sum=(items)=>items.reduce((n,t)=>n+Number(t.amount_cents||0),0);
 const spend=(m=ui.month,owner=ui.owner)=>sum(expenses(owner==='Famiglia'?monthTx(m):monthTx(m).filter(t=>t.owner===owner)));
 const income=(m=ui.month,owner=ui.owner)=>sum(incomes(owner==='Famiglia'?monthTx(m):monthTx(m).filter(t=>t.owner===owner)));
 function filteredRecurring(m=ui.month,owner=ui.owner){return state.recurring.filter(r=>(r.active===1||r.active===true||r.active===undefined)&&(!r.start_on||r.start_on.slice(0,7)<=m)&&(!r.end_on||r.end_on.slice(0,7)>=m)&&(owner==='Famiglia'||r.owner===owner));}
-function monthlyAmount(r){return Number(r.amount_cents)*(r.frequency==='yearly'?1/12:1);}
-function recurringTotal(m=ui.month,owner=ui.owner){return Math.round(filteredRecurring(m,owner).reduce((n,r)=>n+monthlyAmount(r),0));}
+function monthlyAmount(r){return Number(r.amount_cents)*(r.frequency==='weekly'?52/12:1/recurrenceInterval(r));}
+function recurringTotal(m=ui.month,owner=ui.owner){return Math.round(filteredRecurring(m,owner).filter(r=>recurrenceMovementKind(r)==='expense').reduce((n,r)=>n+monthlyAmount(r),0));}
 function categoryBreakdown(rows){const map=new Map();for(const t of expenses(rows)){map.set(t.category,(map.get(t.category)||0)+Number(t.amount_cents));}return [...map].map(([key,value])=>({name:categoryLabel(key,true),value})).sort((a,b)=>b.value-a.value);}
 function isKnown(item){return item.confidence==='verificato';}
 function miniLegend(color,label){return `<span><i style="background:${color}"></i>${esc(label)}</span>`;}
@@ -252,12 +252,9 @@ function renderListTx(t){
  return `<div class="list-row"><span class="list-icon">${icon(sym,18)}</span><div class="list-info"><div class="list-title">${esc(t.merchant||t.description||categoryLabel(t.category))}</div><div class="list-sub">${formatDate(t.occurred_on)} <span class="dim">/</span> ${esc(t.owner)} <span class="dim">/</span> ${esc(categoryLabel(t.category))}${t.attachments?.length?` <span class="inline-attachment" title="${t.attachments.length} allegati">${icon('paperclip',12)} ${t.attachments.length}</span>`:''}</div></div><div class="list-right"><div class="money ${t.kind==='income'?'positive':''}">${sign}${fmt(t.amount_cents)}</div><div class="caption">${t.kind==='expense'?'Uscita':kindLabel(t.kind)}</div></div></div>`;
 }
 function dueEvents(month=ui.month){
- const [y,m]=month.split('-').map(Number);const last=new Date(y,m,0).getDate();
- return state.recurring.filter(r=>(r.active===1||r.active===true||r.active===undefined)&&(ui.owner==='Famiglia'||r.owner===ui.owner))
-  .map(r=>{let show=true;if(r.frequency==='yearly'){show=!!r.start_on&&r.start_on.slice(5,7)===month.slice(5,7);}if(/data da verificare|giorno da confermare/i.test(r.note||''))show=false;
-    const d=Math.min(Number(r.due_day)||1,last);const iso=`${month}-${String(d).padStart(2,'0')}`;
-    if(r.start_on&&iso<r.start_on)show=false;if(r.end_on&&iso>r.end_on)show=false;
-    return {...r,iso,show};}).filter(r=>r.show).sort((a,b)=>a.iso.localeCompare(b.iso));
+ const [y,m]=month.split('-').map(Number),end=isoDay(y,m,monthLastDay(y,m));
+ return state.recurring.filter(r=>paymentIsActive(r)&&(ui.owner==='Famiglia'||r.owner===ui.owner))
+  .flatMap(r=>getCalendarOccurrences(r,month+'-01',end).map(iso=>({...r,iso}))).sort((a,b)=>a.iso.localeCompare(b.iso));
 }
 function renderUpcoming(limit=6){
  const planned=paymentSlots(today,paymentDateShift(today,2)).filter(s=>s.kind==='payment_plan'&&!paymentLinkedTx(s)&&(ui.owner==='Famiglia'||s.owner===ui.owner)).map(s=>({...s,iso:s.date}));
@@ -282,14 +279,14 @@ function renderMovements(){
 }
 function renderRecurring(){
  const list=filteredRecurring(ui.month),fixed=recurringTotal(ui.month),annual=state.recurring.filter(r=>r.frequency==='yearly'&&r.active!==0),bycat=new Map();
- for(const r of list)bycat.set(r.category,(bycat.get(r.category)||0)+monthlyAmount(r));
+ for(const r of list.filter(r=>recurrenceMovementKind(r)==='expense'))bycat.set(r.category,(bycat.get(r.category)||0)+monthlyAmount(r));
  const items=[...bycat].sort((a,b)=>b[1]-a[1]);
  return `${pageHead('Spese che ritornano','Un registro per conoscere le rate e accantonare i costi annuali.',`<button class="btn primary" data-action="add-rec">${icon('plus',15)} Aggiungi</button>`)}${selectOwner()}
  <div class="grid kpis">${kpi('Media mensile',fmt(fixed),'Tutte le ricorrenze attive','calendar-check','accent')}${kpi('Proiezione annuale',fmt(fixed*12),'A prezzi e condizioni correnti','chart-no-axes-combined')}${kpi('Voci ricorrenti',String(list.length),'Mensili e annuali','layers')}${kpi('Spese annuali',String(annual.length),'Quota ripartita in 12 mesi','receipt')}</div>
  <div class="grid two-col"><article class="card"><div class="card-top"><div><h2>Ripartizione per categoria</h2><p class="subheading">Equivalente mensile</p></div></div>${items.length?items.map(([name,v],i)=>`<div style="margin-bottom:17px"><div class="stat-line"><span class="stat-name">${esc(categoryLabel(name))}</span><strong class="stat-amount">${fmt(v)}</strong></div><div class="progress"><i style="width:${Math.min(100,v/Math.max(1,fixed)*100)}%;background:${CAT_COLORS[i%CAT_COLORS.length]}"></i></div></div>`).join(''):'<div class="empty">Aggiungi o importa le vostre spese periodiche.</div>'}</article>
  <article class="card"><div class="card-top"><div><h2>Calendario delle scadenze</h2><p class="subheading">Solo le date di pagamento conosciute</p></div></div>${renderUpcoming(7)}<div class="card-foot">Le rate concluse spariscono automaticamente dal mese successivo.</div></article></div>
  <article class="card section-spacer"><div class="card-top"><div><h2>Tutte le voci</h2><p class="subheading">Tocca il simbolo della matita per aggiornare una cifra o una data.</p></div><div class="right-actions"><button class="btn ghost sm" data-action="export-calendar">${icon('calendar',15)} Esporta .ics</button><span class="badge soft">${list.length} voci attive</span></div></div>
- <div class="rec-grid">${list.map(r=>`<div class="rec-item"><div class="rec-head"><span class="badge ${r.confidence!=='verificato'?'warn':'soft'}">${esc(r.confidence)}</span><button class="tiny-btn" data-edit-rec="${esc(r.id)}" aria-label="Modifica ${esc(r.title)}">${icon('edit',15)}</button></div><div class="rec-title">${esc(r.title)}</div><div class="rec-amt">${fmt(r.amount_cents)}<span class="small dim" style="margin-left:5px;font-weight:400">/${r.frequency==='yearly'?'anno':'mese'}</span></div><div class="rec-foot"><span>${esc(r.owner)} / ${esc(categoryLabel(r.category))}</span><span>${r.frequency==='yearly'?fmt(monthlyAmount(r))+'/mese':r.end_on?'fino al '+formatDate(r.end_on):''}</span></div>${r.note?`<div class="td-note" style="margin-top:10px;line-height:1.5">${esc(r.note)}</div>`:''}</div>`).join('')||'<div class="empty">Nessuna spesa ricorrente per i filtri attuali.</div>'}</div></article>`;
+ <div class="rec-grid">${list.map(r=>`<div class="rec-item"><div class="rec-head"><span class="badge ${r.confidence!=='verificato'?'warn':'soft'}">${esc(r.confidence)}</span><button class="tiny-btn" data-edit-rec="${esc(r.id)}" aria-label="Modifica ${esc(r.title)}">${icon('edit',15)}</button></div><div class="rec-title">${esc(r.title)}</div><div class="rec-amt">${fmt(r.amount_cents)}<span class="small dim" style="margin-left:5px;font-weight:400">/${recurrenceUnit(r)}</span></div><div class="rec-foot"><span>${esc(r.owner)} / ${esc(categoryLabel(r.category))}</span><span>${r.frequency==='yearly'?fmt(monthlyAmount(r))+'/mese':r.end_on?'fino al '+formatDate(r.end_on):''}</span></div>${r.note?`<div class="td-note" style="margin-top:10px;line-height:1.5">${esc(r.note)}</div>`:''}</div>`).join('')||'<div class="empty">Nessuna spesa ricorrente per i filtri attuali.</div>'}</div></article>`;
 }
 function renderInsights(){
  const months=selectedChartMonths();const rows=scoped(periodTx());const sorted=categoryBreakdown(rows);
@@ -769,18 +766,21 @@ function openModal(table,id=null,preset='other'){
   <div id="attachment-list" class="attachment-grid"></div><p class="form-hint">I file restano sul PC, nella cartella allegati/. Per salvarli tutti insieme usa Backup completo ZIP.</p></div>`;
  }
  if(table==='recurring'){
-  const r=existing||{title:'',owner:'Famiglia',category:defaultCategory(preset==='financing'?'Finanziamento':preset==='subscription'?'Abbonamenti':'Utenze'),amount_cents:0,frequency:'monthly',due_day:Number(today.slice(8)),confidence:'verificato',note:'',active:1,start_on:today,end_on:'',schedule_type:preset,track_payments:1};
+  const r=existing||{title:'',owner:'Famiglia',category:defaultCategory(preset==='financing'?'Finanziamento':preset==='subscription'?'Abbonamenti':'Altro'),amount_cents:0,frequency:'monthly',due_day:Number(today.slice(8)),confidence:'verificato',note:'',active:1,start_on:today,end_on:'',schedule_type:preset,track_payments:1};
   title=isEdit?'Modifica scadenza':'Nuova scadenza';
-  const initialScheduleType=r.schedule_type||scheduleType(r);
+  const initialScheduleType=scheduleType(r);
   body=`${wrapField('Descrizione',formInput('title',r.title,'text','required maxlength="120"'))}
-  <div class="field-row">${wrapField('Importo in euro',moneyInput('amount_eur',num(r.amount_cents)))}${wrapField('Periodicita',`<select name="frequency"><option value="monthly" ${r.frequency==='monthly'?'selected':''}>Mensile</option><option value="yearly" ${r.frequency==='yearly'?'selected':''}>Annuale</option></select>`)}</div>
-  <div class="field-row">${wrapField('Tipo',`<select name="schedule_type"><option value="subscription" ${initialScheduleType==='subscription'?'selected':''}>Abbonamento</option><option value="financing" ${initialScheduleType==='financing'?'selected':''}>Finanziamento / prestito</option><option value="other" ${initialScheduleType==='other'?'selected':''}>Altra ricorrenza</option></select>`)}${wrapField('Riferito a',formSelect('owner',ownerOptions(r.owner,false),r.owner))}</div>
+  <div class="field-row">${wrapField('Importo in euro',moneyInput('amount_eur',num(r.amount_cents)))}${wrapField('Periodicità',`<select name="frequency">${recurrenceFrequencyOptions(r.frequency)}</select>`)}</div>
+  <div data-custom-period ${r.frequency==='custom'?'':'hidden'}>${wrapField('Intervallo in mesi',formInput('interval_months',r.interval_months||1,'number','min="1" max="120"'))}</div>
+  ${wrapField('Tipo di importo',formSelect('amount_type',['Fisso','Variabile'],r.amount_type==='variable'?'Variabile':'Fisso'),'Per importi variabili inserisci una stima; alla conferma potrai indicare la cifra effettiva.')}
+  <div class="field-row">${wrapField('Tipo',`<select name="schedule_type">${scheduleTypeOptions(initialScheduleType)}</select>`)}${wrapField('Riferito a',formSelect('owner',ownerOptions(r.owner,false),r.owner))}</div>
+  <p class="form-hint" data-recurrence-type-hint></p>
   ${wrapField('Categoria',`<select name="category">${categoryOptions(r.category)}</select>`)}
   <div class="field-row">${wrapField('Giorno di scadenza (1-31)',formInput('due_day',r.due_day||1,'number','min="1" max="31" required'))}${wrapField('Affidabilita',formSelect('confidence',['verificato','stimato','provvisorio','da verificare'],r.confidence))}</div>
-  <div class="field-row">${wrapField('Valida dal (facoltativo)',formInput('start_on',r.start_on||'','date'))}${wrapField('Termina il (facoltativo)',formInput('end_on',r.end_on||'','date'))}</div>
+  <div class="field-row">${wrapField('Valida dal (necessaria per cadenze non mensili)',formInput('start_on',r.start_on||'','date'))}${wrapField('Termina il (facoltativo)',formInput('end_on',r.end_on||'','date'))}</div>
   ${wrapField('Note',`<textarea name="note" rows="3" maxlength="300">${esc(r.note||'')}</textarea>`,'Se il giorno non e\u0300 confermato, scrivi "data da verificare" nelle note: non comparira\u0300 nel calendario delle scadenze.')}
   <label class="checkbox-label"><input type="checkbox" name="track_payments" ${r.track_payments?'checked':''}> Mostra le scadenze da confermare in Movimenti</label>
-  ${wrapField('Stato',`<select name="active"><option value="1" ${r.active!==0?'selected':''}>Attiva</option><option value="0" ${r.active===0?'selected':''}>Sospesa</option></select>`)}`;
+  ${wrapField('Stato',`<select name="active"><option value="1" ${paymentIsActive(r)?'selected':''}>Attiva</option><option value="0" ${!paymentIsActive(r)?'selected':''}>Sospesa</option></select>`)}`;
  }
  if(table==='budgets'){
   const b=existing||{category:defaultCategory('Spesa: alimentare e prodotti'),owner:'Famiglia',amount_cents:0,note:''};title=isEdit?'Modifica budget':'Nuovo budget';
@@ -794,7 +794,23 @@ function openModal(table,id=null,preset='other'){
  modal.innerHTML=`<div class="modal ${table==='transactions'?'modal-wide':''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="modal-head"><h2>${esc(title)}</h2><button class="icon-btn" type="button" data-close aria-label="Chiudi">${icon('x',18)}</button></div><form id="record-form">${body}<div class="modal-footer"><div>${isEdit?`<button type="button" class="btn danger sm" id="record-delete">${icon('trash',13)} Elimina</button>`:''}</div><div class="right"><button type="button" class="btn ghost" data-close>Annulla</button><button type="submit" class="btn primary">${icon('check',15)} Salva</button></div></div></form></div>`;
  document.body.append(modal);
  const attachmentsEditor=table==='transactions'?setupAttachmentEditor(modal,id):null;
- const form=$('#record-form',modal);form.addEventListener('submit',async(e)=>{
+ const form=$('#record-form',modal);
+ if(table==='recurring'){
+  const frequency=form.elements.frequency, custom=form.querySelector('[data-custom-period]');
+  const update=()=>{custom.hidden=frequency.value!=='custom';form.elements.interval_months.disabled=custom.hidden;
+    const day=form.elements.due_day;day.closest('.field').hidden=frequency.value==='weekly';
+    if(frequency.value==='weekly'&&form.elements.start_on.value)day.value=Number(form.elements.start_on.value.slice(8));
+  };
+  frequency.addEventListener('change',update);form.elements.start_on.addEventListener('change',update);update();
+  const type=form.elements.schedule_type,hint=form.querySelector('[data-recurrence-type-hint]');
+  const describe=()=>{hint.textContent=type.value==='installment'?'Per un numero definito di rate usa il pulsante Rateizzazione (numero di rate).':type.value==='transfer'?'Il movimento confermato sarà un giroconto, non una spesa.':type.value==='savings'?'Il movimento confermato sarà un investimento, non una spesa.':['financing','mortgage','rent'].includes(type.value)?'Se conosci il termine del contratto, indica la data di fine.':'';hint.hidden=!hint.textContent;};
+  type.addEventListener('change',()=>{describe();if(!existing){
+    const suggested={subscription:'Abbonamenti',financing:'Finanziamento',mortgage:'Mutuo casa',installment:'Finanziamento',utility:'Luce',insurance:'Assicurazioni',rent:'Affitto',tax:'TARI e tributi locali',savings:'Risparmio',transfer:'Giroconti',other:'Altro'}[type.value];
+    const cat=defaultCategory(suggested);if([...form.elements.category.options].some(o=>o.value===cat))form.elements.category.value=cat;
+    form.elements.amount_type.value=type.value==='utility'?'Variabile':'Fisso';
+  }});describe();
+ }
+ form.addEventListener('submit',async(e)=>{
   e.preventDefault();const fd=new FormData(form);const val=(n)=>fd.get(n),cents=(n)=>requiredMoneyCents(val(n));
   let item;
   try{
@@ -806,7 +822,13 @@ function openModal(table,id=null,preset='other'){
    }
    if(table==='recurring'){
      const schedule_type=String(val('schedule_type')||'other');
-     item={title:val('title'),amount_cents:cents('amount_eur'),frequency:val('frequency'),owner:val('owner'),category:val('category'),due_day:Number(val('due_day')),confidence:val('confidence'),start_on:val('start_on')||null,end_on:val('end_on')||null,note:val('note'),active:Number(val('active')),track_payments:fd.has('track_payments')?1:0,track_from:existing?.track_from||(fd.has('track_payments')?today:null),schedule_type,is_subscription:schedule_type==='subscription'?1:0};
+     item={title:val('title'),amount_cents:cents('amount_eur'),frequency:val('frequency'),interval_months:val('frequency')==='custom'?Number(val('interval_months')):null,amount_type:val('amount_type')==='Variabile'?'variable':'fixed',owner:val('owner'),category:val('category'),due_day:Number(val('due_day')),confidence:val('confidence'),start_on:val('start_on')||null,end_on:val('end_on')||null,note:val('note'),active:Number(val('active')),track_payments:fd.has('track_payments')?1:0,track_from:existing?.track_from||(fd.has('track_payments')?(!existing&&preset==='subscription'?(val('start_on')||today):today):null),schedule_type,is_subscription:schedule_type==='subscription'?1:0};
+     if(item.frequency!=='monthly'&&!validDate(item.start_on||'')&&(!existing||existing.frequency!==item.frequency||Boolean(item.start_on)))throw new Error('Indica la prima data di scadenza per questa periodicità');
+     if(item.frequency==='custom'&&(!Number.isInteger(item.interval_months)||item.interval_months<1||item.interval_months>120))throw new Error('Intervallo non valido');
+     if(existing&&(existing.frequency!==item.frequency||(item.frequency==='custom'&&Number(existing.interval_months)!==item.interval_months)||(item.frequency==='weekly'&&existing.start_on!==item.start_on))&&state.transactions.some(t=>t.payment_ref_kind==='recurring'&&t.payment_ref_id===id))throw new Error('Per conservare i pagamenti già collegati, termina questa ricorrenza e creane una con la nuova periodicità.');
+     if(!item.title.trim())throw new Error('Inserisci una descrizione');
+     if(!existing&&state.recurring.some(r=>r.owner===item.owner&&String(r.title||'').trim().toLowerCase()===item.title.trim().toLowerCase()&&(!r.end_on||r.end_on>=item.start_on)&&paymentIsActive(r)))throw new Error('Esiste già una ricorrenza attiva con questo nome e intestatario.');
+     if(item.frequency==='weekly'&&item.start_on)item.due_day=Number(item.start_on.slice(8));
      if(item.start_on&&item.end_on&&item.end_on<item.start_on)throw new Error('Il termine non puo precedere l’inizio');
      if(!Number.isInteger(item.due_day)||item.due_day<1||item.due_day>31)throw new Error('Giorno di scadenza non valido');
    }
@@ -1066,9 +1088,9 @@ function calendarDateKnown(r){
   if(r._isPaymentPlan&&Array.isArray(r._paymentDates))return true;
   const day=Number(r.due_day);
   if(!Number.isInteger(day)||day<1||day>31)return false;
-  if(!['monthly','yearly'].includes(r.frequency))return false;
+  if(!Object.hasOwn(RECURRING_FREQUENCIES,r.frequency))return false;
   if(/data da verificare|giorno da confermare|data da confermare|scadenza da verificare|giorno effettivo.*verificare/i.test(r.note||''))return false;
-  if(r.frequency==='yearly'&&!/^\d{4}-\d{2}-\d{2}$/.test(r.start_on||''))return false;
+  if(r.frequency!=='monthly'&&!validDate(r.start_on||''))return false;
   return true;
 }
 function getCalendarOccurrences(r,from,to){
@@ -1080,11 +1102,13 @@ function getCalendarOccurrences(r,from,to){
   const a=Number(lower.slice(0,4)),b=Number(upper.slice(0,4));
   if(!Number.isFinite(a)||!Number.isFinite(b)||b-a>50)throw new Error('Intervallo calendario troppo ampio (massimo 50 anni)');
   const events=[],day=Number(r.due_day);
-  if(r.frequency==='yearly'){
-    const m=Number(r.start_on.slice(5,7));
-    for(let y=a;y<=b;y++){const iso=isoDay(y,m,Math.min(day,monthLastDay(y,m)));if(iso>=lower&&iso<=upper)events.push(iso);}
+  if(r.frequency==='weekly'){
+    const anchor=Date.parse(r.start_on+'T00:00:00Z'),lo=Date.parse(lower+'T00:00:00Z'),hi=Date.parse(upper+'T00:00:00Z'),week=604800000;
+    for(let d=anchor+Math.max(0,Math.ceil((lo-anchor)/week))*week;d<=hi;d+=week)events.push(new Date(d).toISOString().slice(0,10));
   }else{
+    const interval=recurrenceInterval(r),anchor=r.start_on?Number(r.start_on.slice(0,4))*12+Number(r.start_on.slice(5,7))-1:0;
     for(let y=a;y<=b;y++)for(let m=1;m<=12;m++){
+      if((y*12+m-1-anchor)%interval!==0)continue;
       const iso=isoDay(y,m,Math.min(day,monthLastDay(y,m)));if(iso>=lower&&iso<=upper)events.push(iso);
     }
   }
@@ -1101,7 +1125,7 @@ function openCalendarExport(){
   <p class="form-hint">Di norma il titolo include nome della scadenza e persona, non la cifra. Le informazioni scelte saranno visibili nel calendario Google dopo l'importazione.</p>
   <div class="rec-select-head"><strong>Ricorrenze da esportare</strong><span class="category-count">${recs.length} in archivio</span></div><div class="calendar-rec-list">${recs.map(r=>{
    const known=calendarDateKnown(r),future=known&&getCalendarOccurrences(r,today,safeEnd).length>0;
-   return `<label class="calendar-rec-row ${!known?'rec-unknown':''}"><input type="checkbox" name="rec_id" value="${esc(r.id)}" ${future&&r.confidence==='verificato'?'checked':''} ${!known?'disabled':''}><span><strong>${esc(r.title)}</strong><small>${esc(r.owner)} · ${r._isPaymentPlan?'piano a rate · '+r._paymentDates.length+' rate future':r.frequency==='yearly'?'annuale':'mensile'} · ${r._isPaymentPlan?'scadenze definite':known?'giorno '+r.due_day:'data da confermare'}${r.end_on?' · termine '+formatDate(r.end_on):''}</small></span>${!known?`<span class="badge warn">Verifica</span>`:''}</label>`;
+   return `<label class="calendar-rec-row ${!known?'rec-unknown':''}"><input type="checkbox" name="rec_id" value="${esc(r.id)}" ${future&&r.confidence==='verificato'?'checked':''} ${!known?'disabled':''}><span><strong>${esc(r.title)}</strong><small>${esc(r.owner)} · ${r._isPaymentPlan?'piano a rate · '+r._paymentDates.length+' rate future':recurrenceFrequencyLabel(r)} · ${r._isPaymentPlan?'scadenze definite':known?'giorno '+r.due_day:'data da confermare'}${r.end_on?' · termine '+formatDate(r.end_on):''}</small></span>${!known?`<span class="badge warn">Verifica</span>`:''}</label>`;
   }).join('')}</div>
   <div class="modal-footer"><span class="form-hint">Non sincronizza automaticamente le modifiche future.</span><div class="right"><button class="btn ghost" type="button" data-close>Annulla</button><button class="btn primary" type="submit">${icon('download',15)} Scarica .ics</button></div></div>
   </form></div>`;
@@ -1136,7 +1160,7 @@ function createIcs(recs,from,to,reminder,amounts=false){
     count+=dates.length;
     if(count>10000)throw new Error('Troppi eventi: restringi il periodo');
     // For days 29-31 use separate events so short months use their last day.
-    const repeating=!r._isPaymentPlan&&dates.length>1&&Number(r.due_day)<=28;
+    const repeating=!r._isPaymentPlan&&dates.length>1&&r.frequency!=='weekly'&&Number(r.due_day)<=28;
     const series=repeating?[dates[0]]:dates;
     for(const iso of series){
       const key=repeating?'serie':iso.replace(/-/g,'');
@@ -1145,7 +1169,7 @@ function createIcs(recs,from,to,reminder,amounts=false){
       let desc=`Scadenza familiare - ${r.owner}. Categoria: ${categoryLabel(r.category,true)}. Esportata manualmente da Quadra Offline.`;
       if(amounts)desc+=` Importo indicativo: ${fmt(r.amount_cents)}.`;
       parts.push('BEGIN:VEVENT',`UID:${uid}`,`DTSTAMP:${stamp}`,`DTSTART;VALUE=DATE:${iso.replace(/-/g,'')}`,`DTEND;VALUE=DATE:${nextIsoDay(iso).replace(/-/g,'')}`,`SUMMARY:${icsEscape(summary)}`,`DESCRIPTION:${icsEscape(desc)}`,'TRANSP:TRANSPARENT');
-      if(repeating)parts.push(`RRULE:FREQ=${r.frequency==='monthly'?'MONTHLY':'YEARLY'};INTERVAL=1;UNTIL=${dates.at(-1).replace(/-/g,'')}`);
+      if(repeating)parts.push(`RRULE:FREQ=${r.frequency==='yearly'?'YEARLY':'MONTHLY'};INTERVAL=${r.frequency==='yearly'?1:recurrenceInterval(r)};UNTIL=${dates.at(-1).replace(/-/g,'')}`);
       if(reminder>0)parts.push('BEGIN:VALARM',`TRIGGER:-P${reminder}D`,'ACTION:DISPLAY',`DESCRIPTION:${icsEscape(summary)}`,'END:VALARM');
       parts.push('END:VEVENT');
     }
