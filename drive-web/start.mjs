@@ -1,3 +1,4 @@
+import {installCalendar} from './calendar-ui.mjs';
 import {initializeApp} from 'firebase/app';
 import {getFirestore} from 'firebase/firestore';
 import {cloudAccess} from './cloud-access.mjs';
@@ -1208,6 +1209,7 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
     installControls(user,s);
     opened=true;
     if(familyAdded)location.hash='overview';
+    window.QuadraCalendar=installCalendar({namespace,clientId:driveConfig.clientId,guard:()=>opened&&current(user,stamp),snapshot:async()=>(await store.current()).state,prepare:()=>drive.prepareToken(),model:{occurrences:(...a)=>window.getCalendarOccurrences(...a),slot:(...a)=>window.recurrenceSlot(...a),planDates:(...a)=>window.planDates(...a)}});
     await scriptLoad('/app.js');
     if(s.mode==='drive')void refreshResetOwner(user,s);
     if(s.mode==='cloud'){
@@ -1258,7 +1260,7 @@ async function accountReady(user){
 }
 // Check only the static service worker script; no Firestore quota consumed.
 pwaUpdates=installPwaUpdates({workerUrl:path+'/sw.js',scope:path+'/',root,
-  canApply:()=>opened&&!resetInProgress&&!loading&&!handlingAccount&&!pendingSerial&&!syncBusy&&!autoQueued&&!timer&&!dirty&&!cloudBackupPromise&&!pendingDocument&&!window.QuadraPendingOperations?.()&&!document.querySelector('.modal-backdrop'),
+  canApply:()=>opened&&!resetInProgress&&!loading&&!handlingAccount&&!pendingSerial&&!syncBusy&&!autoQueued&&!timer&&!dirty&&!cloudBackupPromise&&!pendingDocument&&!window.QuadraCalendar?.busy&&!window.QuadraPendingOperations?.()&&!document.querySelector('.modal-backdrop'),
   onUnlock:()=>{if(dirty)armSync();}
 });
 auth.authStateReady().then(async()=>{
