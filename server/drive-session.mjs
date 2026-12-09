@@ -1,7 +1,7 @@
 import {randomBytes,createCipheriv,createDecipheriv,createHash,verify,timingSafeEqual} from 'node:crypto';
 export const ORIGIN='https://quadra-web.vercel.app';
 export const ENDPOINT=ORIGIN+'/api/drive-session';
-const APP=ORIGIN+'/beta/index.html';
+const APP=ORIGIN+'/';
 const SCOPE='https://www.googleapis.com/auth/drive.file';
 const SESSION='__Host-quadra-drive-v2',FLOW='__Host-quadra-drive-flow-v2';
 const TTL=90*24*60*60, FLOW_TTL=600;

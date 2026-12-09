@@ -426,3 +426,22 @@ body.midnight .settings-block h3::before{background:#FF7A1A}
  body.midnight .bottom-nav .mobile-add{color:#fff}
  body.midnight .bottom-nav button:not(.mobile-add).active{color:var(--text)}
 }
+
+/* Calendar: full-width settings card, compact native controls. */
+.qcal-panel{display:grid;gap:16px}
+.qcal-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.qcal-intro .explain{margin:5px 0 0}.qcal-pill{font-size:11px;font-weight:650;border:1px solid var(--border2);border-radius:999px;padding:6px 12px;white-space:nowrap;opacity:.85}
+.qcal-pill.is-connected{color:var(--accent);border-color:currentColor}
+.qcal-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.qcal-fields label{display:grid;gap:6px;min-width:0}.qcal-fields label>span{font-size:12px;font-weight:650}
+.qcal-fields select{width:100%;margin:0}
+.qcal-toggles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.qcal-toggle{display:flex!important;align-items:center;gap:12px;border:1px solid var(--border2);border-radius:12px;padding:12px;cursor:pointer;margin:0}
+.qcal-toggle input[type=checkbox]{appearance:auto!important;width:18px!important;height:18px!important;min-height:0!important;flex:0 0 18px;margin:0!important;padding:0!important;accent-color:var(--accent)}
+.qcal-toggle span{display:grid;gap:3px;min-width:0}.qcal-toggle strong{font-size:13px}.qcal-toggle small{font-size:11px;opacity:.78;line-height:1.4}
+.qcal-status{border:1px solid var(--border2);border-radius:10px;padding:11px 13px;font-size:12px;line-height:1.5}.qcal-status a{display:block;text-decoration:underline;margin-top:5px}
+.qcal-actions,.qcal-actions>div{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.qcal-actions{justify-content:space-between}
+.qcal-panel .form-hint{margin:0}
+@media(max-width:680px){.qcal-fields,.qcal-toggles{grid-template-columns:1fr}.qcal-intro{flex-wrap:wrap}.qcal-actions{justify-content:flex-start}}
+
+[data-account-cloud-files-keep][hidden],[data-account-cloud-files-config][hidden]{display:none!important}

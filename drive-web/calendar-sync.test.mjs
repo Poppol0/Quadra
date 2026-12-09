@@ -35,3 +35,9 @@ test('usa il motore reale delle ricorrenze esistenti, incluse frequenze personal
  const result=projectEvents(legacy,{...settings,months:3},day,{occurrences:c.getCalendarOccurrences,slot:c.recurrenceSlot,planDates:c.planDates});
  assert.equal(result.length,4);assert.ok(result.some(e=>e.start.date==='2027-02-28'));assert.ok(!result.some(e=>e.summary==='Non nota'));
 });
+test('diagnostica 403 specifica per API non attiva, scope e quota senza esporre payload',async()=>{
+ for(const [reason,expected] of [['SERVICE_DISABLED','api_disabled'],['ACCESS_TOKEN_SCOPE_INSUFFICIENT','scope'],['rateLimitExceeded','quota'],['forbidden','forbidden']]){
+  const api=calendarApi('secret',()=>true,async()=>Response.json({error:{message:'private Google payload',details:[{reason}]}},{status:403}));
+  await assert.rejects(api('calendars','POST',{}),e=>e.status===403&&e.reason===expected&&!e.message.includes('private Google payload'));
+ }
+});

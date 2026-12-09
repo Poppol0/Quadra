@@ -30,7 +30,20 @@ export function calendarApi(token,guard,fetcher=fetch){
     if(!guard())throw Error('Sessione Calendar terminata.');
     const res=await fetcher('https://www.googleapis.com/calendar/v3/'+path,{method,headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),credentials:'omit',signal:AbortSignal.timeout(20000)});
     if(!guard())throw Error('Sessione Calendar terminata.');
-    if(!res.ok)throw Object.assign(Error(res.status===401?'Accesso Google scaduto. Ricollega Calendar.':res.status===403?'Google Calendar non autorizzato: verifica il consenso e che l’API Google Calendar sia abilitata.':res.status===404?'Calendario non trovato nell’account Google selezionato.':'Google Calendar: errore '+res.status),{status:res.status});
+    if(!res.ok){
+      // Report only a recognized reason, never raw Google payloads or credentials.
+      const payload=await res.json().catch(()=>({})),error=payload?.error||{};
+      const reasons=[...(Array.isArray(error.errors)?error.errors:[]),...(Array.isArray(error.details)?error.details:[])].map(x=>String(x?.reason||'').toLowerCase());
+      let reason='',message='Google Calendar: errore '+res.status;
+      if(res.status===401)message='Accesso Google scaduto. Ricollega Calendar.';
+      else if(res.status===403){
+        if(reasons.some(x=>['accessnotconfigured','service_disabled','api_disabled'].includes(x))){reason='api_disabled';message='Google ha rifiutato la richiesta: l’API Google Calendar non è abilitata nel progetto Quadra. Abilitala in Google Cloud, poi riprova.';}
+        else if(reasons.some(x=>['insufficientpermissions','access_token_scope_insufficient','insufficient_scope'].includes(x))){reason='scope';message='Permesso Calendar mancante. Ricollega e autorizza la gestione del calendario dedicato.';}
+        else if(reasons.some(x=>['ratelimitexceeded','userratelimitexceeded','quotaexceeded','rate_limit_exceeded'].includes(x))){reason='quota';message='Limite richieste Google Calendar raggiunto. Riprova tra qualche minuto.';}
+        else {reason='forbidden';message='Google Calendar ha negato l’accesso (403). Verifica l’account selezionato e l’abilitazione dell’API nel progetto Quadra.';}
+      }else if(res.status===404)message='Calendario non trovato nell’account Google selezionato.';
+      throw Object.assign(Error(message),{status:res.status,reason});
+    }
     return res.status===204?null:res.json();
   };
 }
