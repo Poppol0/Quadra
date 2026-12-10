@@ -1,17 +1,23 @@
+import {emptyQueue,readQueue,quotaRetry} from './calendar-queue.mjs';
 import {googleCode} from './google-code.mjs';
 import {CALENDAR_SCOPE,calendarName,dateRome,defaults,projectEvents,calendarApi,reconcileCalendar} from './calendar-sync.mjs';
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function installCalendar({namespace,clientId,guard,snapshot,prepare,model,longDrive,user,remember,callbackResult}){
-  const key='quadra-calendar-v1:'+namespace;
+  const key='quadra-calendar-v1:'+namespace,queueKey=key+':queue';
+  let queue=readQueue(localStorage,queueKey),diagnostics=null,lastScan=0;
+  const saveQueue=()=>localStorage.setItem(queueKey,JSON.stringify(queue));
+  const loadQueue=()=>{queue=readQueue(localStorage,queueKey);};
+  const countText=()=>queue.total?'Scadenze verificate: '+queue.confirmed+' / '+queue.total+'. ':'';
+  const waitText=()=>countText()+(queue.failures?'In attesa del limite Google. ':'In attesa del prossimo blocco. ')+'Ripresa automatica tra circa '+Math.max(1,Math.ceil((queue.retryAt-Date.now())/60000))+' min, senza duplicati.';
   let saved;try{saved=JSON.parse(localStorage.getItem(key)||'null');}catch{}
-  let prefs={...defaults(),...saved},token='',expires=0,busy=false,last='',status=prefs.enabled?'Ricollega Google per riprendere la sincronizzazione.':'Non collegato.',owners=[],help=false,renewAfter=0,cancelled=false,redirectOnly=false,renewing=null,runDeadline=0,syncRetryAfter=0;
+  let prefs={...defaults(),...saved},token='',expires=0,busy=false,last='',status=prefs.enabled?'Ricollega Google per riprendere la sincronizzazione.':'Non collegato.',owners=[],help=false,renewAfter=0,cancelled=false,redirectOnly=false,renewing=null,runDeadline=0;
   const valid=()=>guard()&&!!token&&Date.now()<expires;
   const save=()=>localStorage.setItem(key,JSON.stringify(prefs));
   const reload=()=>{try{const p=JSON.parse(localStorage.getItem(key)||'null');if(p){prefs={...prefs,...p};if(!prefs.enabled){token='';expires=0;}}}catch{}};
-  const lock=fn=>navigator.locks?navigator.locks.request(key,{ifAvailable:true},l=>{if(!l)throw Error('Un’altra finestra sta sincronizzando Calendar. Riprova tra poco.');return fn();}):fn();
+  const lock=fn=>navigator.locks?navigator.locks.request(key,{ifAvailable:true},l=>{if(!l)throw Object.assign(Error('Un’altra finestra sta sincronizzando Calendar. Riprova tra poco.'),{code:'lock_busy'});return fn();}):fn();
   const select=(name,values)=>'<select '+(busy?'disabled ':'')+'data-qcal-setting="'+name+'">'+values.map(([v,label])=>'<option value="'+escape(v)+'" '+(String(prefs[name])===String(v)?'selected':'')+'>'+escape(label)+'</option>').join('')+'</select>';
   const checkbox=(name,label,desc)=>'<label class="qcal-toggle"><input type="checkbox" '+(busy?'disabled ':'')+'data-qcal-setting="'+name+'" '+(prefs[name]?'checked':'')+'><span><strong>'+label+'</strong><small>'+desc+'</small></span></label>';
-  const panelHtml=()=>'<div data-qcal-panel class="qcal-panel"><div class="qcal-intro"><div><strong>Quadra → Google Calendar</strong><p class="explain">Un calendario privato dedicato alle scadenze non ancora confermate. Gli eventi personali e passati non vengono modificati.</p></div><span class="qcal-pill '+(valid()?'is-connected':'')+'">'+(valid()?'Collegato':prefs.calendarId?'Da ricollegare':'Non collegato')+'</span></div><div class="qcal-fields"><label><span>Intestatario</span>'+select('owner',[['*','Tutta la famiglia'],...owners.map(x=>[x,x]),...(prefs.owner!=='*'&&!owners.includes(prefs.owner)?[[prefs.owner,prefs.owner]]:[])])+'</label><label><span>Prossimi mesi</span>'+select('months',[[3,'3 mesi'],[6,'6 mesi'],[12,'12 mesi'],[24,'24 mesi']])+'</label><label><span>Promemoria</span>'+select('reminder',[[0,'Nessuno'],[1,'1 giorno prima'],[3,'3 giorni prima'],[7,'7 giorni prima']])+'</label></div><div class="qcal-toggles">'+checkbox('amounts','Includi importi','Mostra le cifre nel calendario Google.')+checkbox('auto','Sincronizzazione automatica','Aggiorna mentre Quadra è aperta e autorizzata.')+'</div><div class="qcal-status" role="status">'+escape(status)+(help?'<a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com?project=quadra-516113" target="_blank" rel="noopener noreferrer">Apri configurazione API Google Calendar</a>':'')+'</div><div class="qcal-actions"><div><button type="button" class="btn primary" data-qcal-action="connect" '+(busy||valid()?'disabled':'')+'>'+ (prefs.calendarId?'Ricollega Google Calendar':'Collega Google Calendar')+'</button> <button type="button" class="btn ghost" data-qcal-action="sync" '+(busy||!prefs.enabled?'disabled':'')+'>Sincronizza ora</button> <button type="button" class="btn ghost" data-qcal-action="disconnect" '+(busy||!prefs.enabled?'disabled':'')+'>Scollega</button> '+(busy?'<button type="button" class="btn ghost" data-qcal-action="cancel">Sospendi</button>':'')+'</div><button type="button" class="btn ghost" data-action="export-calendar">Esporta file .ics</button></div><p class="form-hint">I filtri modificano solo gli eventi futuri creati da Quadra. L’accesso si rinnova automaticamente sul dispositivo ricordato, salvo revoca o scadenza imposta da Google.</p></div>';
+  const panelHtml=()=>'<div data-qcal-panel class="qcal-panel"><div class="qcal-intro"><div><strong>Quadra → Google Calendar</strong><p class="explain">Un calendario privato dedicato alle scadenze non ancora confermate. Gli eventi personali e passati non vengono modificati.</p></div><span class="qcal-pill '+(valid()?'is-connected':'')+'">'+(valid()?'Collegato':prefs.calendarId?'Da ricollegare':'Non collegato')+'</span></div><div class="qcal-fields"><label><span>Intestatario</span>'+select('owner',[['*','Tutta la famiglia'],...owners.map(x=>[x,x]),...(prefs.owner!=='*'&&!owners.includes(prefs.owner)?[[prefs.owner,prefs.owner]]:[])])+'</label><label><span>Prossimi mesi</span>'+select('months',[[3,'3 mesi'],[6,'6 mesi'],[12,'12 mesi'],[24,'24 mesi']])+'</label><label><span>Promemoria</span>'+select('reminder',[[0,'Nessuno'],[1,'1 giorno prima'],[3,'3 giorni prima'],[7,'7 giorni prima']])+'</label></div><div class="qcal-toggles">'+checkbox('amounts','Includi importi','Mostra le cifre nel calendario Google.')+checkbox('auto','Sincronizzazione automatica','Aggiorna mentre Quadra è aperta e autorizzata.')+'</div><div class="qcal-status" role="status">'+escape(status)+(diagnostics?'<p class="form-hint">Escluse: '+diagnostics.alreadyPaid+' scadenze già pagate; '+diagnostics.paused+' impegni sospesi; '+diagnostics.excludedOwner+' fuori filtro; '+diagnostics.noDatesInPeriod+' senza date nel periodo o da confermare.</p>':'')+(help?'<a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com?project=quadra-516113" target="_blank" rel="noopener noreferrer">Apri configurazione API Google Calendar</a>':'')+'</div><div class="qcal-actions"><div><button type="button" class="btn primary" data-qcal-action="connect" '+(busy||valid()?'disabled':'')+'>'+ (prefs.calendarId?'Ricollega Google Calendar':'Collega Google Calendar')+'</button> <button type="button" class="btn ghost" data-qcal-action="sync" '+(busy||!prefs.enabled?'disabled':'')+'>Sincronizza ora</button> <button type="button" class="btn ghost" data-qcal-action="disconnect" '+(busy||!prefs.enabled?'disabled':'')+'>Scollega</button> '+(busy||queue.pending&&!queue.paused?'<button type="button" class="btn ghost" data-qcal-action="cancel">Sospendi</button>':'')+'</div><button type="button" class="btn ghost" data-action="export-calendar">Esporta file .ics</button></div><p class="form-hint">I filtri modificano solo gli eventi futuri creati da Quadra. L’accesso si rinnova automaticamente sul dispositivo ricordato, salvo revoca o scadenza imposta da Google.</p></div>';
   function render(){const el=document.querySelector('[data-qcal-panel]');if(el)el.outerHTML=panelHtml();}
   const api=()=>calendarApi(token,()=>valid()&&!cancelled&&(!runDeadline||Date.now()<runDeadline));
   async function renew(){
@@ -28,20 +34,40 @@ export function installCalendar({namespace,clientId,guard,snapshot,prepare,model
       prefs.enabled=true;save();});status='Calendario collegato.';last='';
   }
   async function run(force=false){
-    if(busy||!prefs.enabled||!navigator.onLine||(!force&&Date.now()<syncRetryAfter))return;
-    busy=true;cancelled=false;runDeadline=0;help=false;render();
+    if(busy||!prefs.enabled||!navigator.onLine)return;
+    loadQueue();if(queue.paused&&!force)return;
+    if(force&&queue.paused){queue.paused=false;saveQueue();}
+    if(Date.now()<queue.retryAt){status=waitText();render();return;}
+    busy=true;lastScan=Date.now();cancelled=false;runDeadline=0;help=false;render();
     try{
-      if(!await renew())return;
+      if(!await renew()){queue.pending=true;queue.retryAt=Math.max(renewAfter,Date.now()+60000);saveQueue();return;}
       runDeadline=Date.now()+90000;
-      const data=await snapshot(),today=dateRome(),desired=projectEvents(data,prefs,today,model);
+      const data=await snapshot(),today=dateRome(),desired=projectEvents(data,prefs,today,{...model,report:d=>{diagnostics=d;}});
       owners=[...new Set([...data.recurring,...(data.payment_plans||[])].map(r=>r.owner).filter(Boolean))].sort();
       const fingerprint=JSON.stringify([today,prefs,desired]);
-      if(!force&&fingerprint===last)return;
+      if(!force&&!queue.pending&&fingerprint===last)return;
       status='Sincronizzazione in corso…';render();
-      const sync=async()=>{if(!valid())throw Error('Sessione terminata.');await api()('calendars/'+encodeURIComponent(prefs.calendarId));let lastPaint=0;return reconcileCalendar(api(),prefs,desired,today,{guard:()=>valid()&&!cancelled&&Date.now()<runDeadline,progress:p=>{status=p.phase==='reading'?'Lettura eventi Google…':(p.phase==='removing'?'Pulizia scadenze obsolete: ':'Scadenze elaborate: ')+p.done+' / '+p.total;if(Date.now()-lastPaint>400||p.done===p.total){lastPaint=Date.now();render();}}});};
-      const result=await lock(async()=>{const before=JSON.stringify(prefs);reload();if(JSON.stringify(prefs)!==before)throw Error('Impostazioni cambiate su un’altra scheda. Riprova.');return sync();});
-      last=fingerprint;status='Sincronizzato: '+result.created+' aggiunti, '+result.updated+' aggiornati, '+result.removed+' rimossi · '+new Date().toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
-    }catch(e){if(e.status===401){token='';expires=0;renewAfter=0;}help=e.reason==='api_disabled';if(e.status===403||e.status===429)syncRetryAfter=Date.now()+300000;status=cancelled?'Sincronizzazione sospesa. Puoi riprendere senza duplicati.':Date.now()>=runDeadline&&runDeadline?'Sincronizzazione parziale: riprende al prossimo tentativo, senza duplicati.':e.message||'Sincronizzazione non riuscita.';}finally{runDeadline=0;busy=false;render();}
+      const sync=async()=>{if(!valid())throw Error('Sessione terminata.');await api()('calendars/'+encodeURIComponent(prefs.calendarId));let lastPaint=0;return reconcileCalendar(api(),prefs,desired,today,{concurrency:1,maxWrites:20,writeDelay:1500,guard:()=>valid()&&!cancelled&&Date.now()<runDeadline,progress:p=>{if(p.phase==='updating'){queue.confirmed=p.done;queue.total=p.total;}status=p.phase==='reading'?'Lettura eventi Google…':(p.phase==='removing'?'Pulizia scadenze obsolete: ':'Scadenze verificate: ')+p.done+' / '+p.total;if(Date.now()-lastPaint>400||p.done===p.total){lastPaint=Date.now();render();}}});};
+      const result=await lock(async()=>{const before=JSON.stringify(prefs);reload();if(JSON.stringify(prefs)!==before)throw Object.assign(Error('Impostazioni cambiate su un’altra scheda. Riprova.'),{code:'lock_busy'});
+        loadQueue();if(Date.now()<queue.retryAt||queue.paused)throw Object.assign(Error(waitText()),{code:'lock_busy'});
+        queue.pending=true;saveQueue();return sync();});
+      queue={...emptyQueue(),confirmed:result.confirmed,total:result.total,cleanup:result.cleanupRemaining};
+      if(cancelled){queue.pending=true;queue.paused=true;status=countText()+'Sincronizzazione sospesa.';}
+      else if(result.partial){queue.pending=true;queue.retryAt=Date.now()+20000;status=countText()+'Prossimo blocco tra 20 secondi.';}
+      else {last=fingerprint;status=countText()+'Sincronizzazione completa · '+new Date().toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});}
+      saveQueue();
+    }catch(e){
+      if(e.code==='lock_busy'){loadQueue();status=e.message;return;}
+      if(e.status===401){token='';expires=0;renewAfter=0;}
+      help=e.reason==='api_disabled';
+      if(Number.isFinite(e.confirmed)){queue.confirmed=e.confirmed;queue.total=e.total;}
+      if(cancelled){queue.pending=true;queue.paused=true;status=countText()+'Sincronizzazione sospesa. Premi Sincronizza ora per riprendere.';}
+      else if(e.reason==='quota'||e.status===429){queue=quotaRetry(queue,e);status=waitText();}
+      else if(runDeadline&&Date.now()>=runDeadline){queue.pending=true;queue.retryAt=Date.now()+20000;status=countText()+'Ripresa automatica del prossimo blocco.';}
+      else {queue.pending=true;queue.retryAt=Date.now()+(e.status===403?300000:60000);status=countText()+(e.message||'Sincronizzazione non riuscita.')+' Riproverà automaticamente.';}
+      saveQueue();
+    }finally{runDeadline=0;busy=false;render();}
+
   }
   async function connect(){
     if(busy||!guard())return;
@@ -69,11 +95,11 @@ export function installCalendar({namespace,clientId,guard,snapshot,prepare,model
   document.addEventListener('click',e=>{
     const action=e.target.closest('[data-qcal-action]')?.dataset.qcalAction;
     if(!action||!guard())return;
-    if(action==='cancel'){cancelled=true;status='Sospensione in corso…';render();return;}
+    if(action==='cancel'){cancelled=true;queue.paused=true;queue.pending=true;saveQueue();status=busy?'Sospensione in corso…':countText()+'Sincronizzazione sospesa.';render();return;}
     if(busy)return;
     if(action==='connect')void connect();
     if(action==='sync')void run(true);
-    if(action==='disconnect'){void longDrive?.forgetCalendar();token='';expires=0;prefs.enabled=false;save();last='';status='Scollegato. Gli eventi su Google restano nel calendario.';render();}
+    if(action==='disconnect'){void longDrive?.forgetCalendar();token='';expires=0;prefs.enabled=false;save();queue=emptyQueue();saveQueue();last='';status='Scollegato. Gli eventi su Google restano nel calendario.';render();}
   });
   document.addEventListener('change',e=>{
     const k=e.target.dataset.qcalSetting;if(!k||busy||!guard())return;
@@ -83,10 +109,10 @@ export function installCalendar({namespace,clientId,guard,snapshot,prepare,model
     else if(k==='reminder'&&[0,1,3,7].includes(Number(e.target.value)))prefs[k]=Number(e.target.value);
     save();last='';if(prefs.auto&&valid())void run(true);else render();
   });
-  const tick=()=>{if(!busy)reload();if(!guard()){token='';clearInterval(timer);return;}if(!cancelled&&prefs.auto&&prefs.enabled&&document.visibilityState==='visible')void run();};
-  const timer=setInterval(tick,60000);
+  const tick=()=>{if(!busy){reload();loadQueue();}if(!guard()){token='';clearInterval(timer);return;}if(busy||!prefs.enabled||queue.paused||document.visibilityState!=='visible')return;if(Date.now()<queue.retryAt){if(queue.pending&&queue.failures){const next=waitText();if(status!==next){status=next;render();}}return;}if(queue.pending||(prefs.auto&&Date.now()-lastScan>=60000))void run();};
+  const timer=setInterval(tick,10000);
   window.addEventListener('online',tick);window.addEventListener('focus',tick);document.addEventListener('visibilitychange',tick);
-  window.addEventListener('storage',e=>{if(e.key===key&&!busy){reload();render();}});
+  window.addEventListener('storage',e=>{if((e.key===key||e.key===queueKey)&&!busy){reload();loadQueue();render();}});
   void snapshot().then(data=>{owners=[...new Set([...data.recurring,...(data.payment_plans||[])].map(r=>r.owner).filter(Boolean))].sort();render();}).catch(()=>{});
   if(navigator.onLine)void prepare().catch(()=>{});
   async function start(){
@@ -95,7 +121,7 @@ export function installCalendar({namespace,clientId,guard,snapshot,prepare,model
       localStorage.removeItem(key+':pending');busy=true;render();
       try{if(await renew())await bindCalendar();}catch(e){status=e.message;}finally{busy=false;render();}
     }else if(prefs.enabled){await renew();}
-    if(prefs.auto&&prefs.enabled)void run();
+    if((prefs.auto||queue.pending)&&prefs.enabled&&!queue.paused)void run();
   }
   return {start,panelHtml,toolbarHtml:()=>'<a class="btn ghost" href="#settings">Google Calendar: '+(valid()?'collegato':'configura sincronizzazione')+'</a>',get busy(){return busy;}};
 }

@@ -49,3 +49,26 @@ test('parallel sync reports progress, bounds concurrency and does not delete aft
  assert.equal(result.created,3);assert.equal(peak,2);assert.equal(deletes,1);assert.ok(progress.some(p=>p.phase==='updating'&&p.done===desired.length));
  deletes=0;await assert.rejects(reconcileCalendar(async(path,method='GET')=>{if(path.includes('?'))return {items:remote};if(method==='DELETE')deletes++;throw Error('offline');},settings,desired,day));assert.equal(deletes,0);
 });
+test('bounded sync resumes missing dates, counts confirmed, and never deletes before all desired are present',async()=>{
+ const desired=projectEvents(state,settings,day,model);
+ const remote=new Map([['obsolete',{id:'obsolete',start:{date:'2027-01-01'},extendedProperties:{private:{quadraBinding:settings.binding,quadraKey:'obsolete'}}}]]);
+ const api=async(path,method='GET',body)=>{if(path.includes('?'))return {items:[...remote.values()]};const id=path.split('/').at(-1);if(method==='POST'){remote.set(body.id,body);return body;}if(method==='DELETE'){remote.delete(id);return null;}if(method==='PATCH'){remote.set(id,{...remote.get(id),...body});return remote.get(id);}};
+ const opts={concurrency:1,maxWrites:1};
+ let r=await reconcileCalendar(api,settings,desired,day,opts);
+ assert.deepEqual([r.partial,r.confirmed,r.total,r.removed],[true,1,3,0]);assert.ok(remote.has('obsolete'));
+ r=await reconcileCalendar(api,settings,desired,day,opts);assert.deepEqual([r.partial,r.confirmed,r.removed],[true,2,0]);
+ r=await reconcileCalendar(api,settings,desired,day,opts);assert.deepEqual([r.partial,r.confirmed,r.cleanupRemaining],[true,3,1]);
+ r=await reconcileCalendar(api,settings,desired,day,opts);assert.deepEqual([r.partial,r.confirmed,r.removed],[false,3,1]);
+ assert.equal(remote.size,3);
+});
+test('Google 429 and Retry-After classified as quota; daily limits distinguished',async()=>{
+ const api=calendarApi('secret',()=>true,async()=>Response.json({error:{status:'RESOURCE_EXHAUSTED'}},{status:429,headers:{'Retry-After':'120'}}));
+ await assert.rejects(api('calendars'),e=>e.reason==='quota'&&e.retryAfterMs===120000);
+ const daily=calendarApi('secret',()=>true,async()=>Response.json({error:{errors:[{reason:'dailyLimitExceeded'}]}},{status:403}));
+ await assert.rejects(daily('calendars'),e=>e.reason==='quota'&&e.daily===true);
+});
+test('projection counts excluded paid/paused/no-date commitments and prioritizes nearer dates',()=>{
+ let report;const events=projectEvents(state,settings,day,{...model,report:x=>report=x});
+ assert.equal(report.total,events.length);assert.equal(report.paused,1);assert.equal(report.noDatesInPeriod,1);assert.equal(report.alreadyPaid,2);
+ assert.deepEqual(events.map(x=>x.start.date),events.map(x=>x.start.date).sort());
+});
