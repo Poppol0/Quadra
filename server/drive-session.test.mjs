@@ -57,7 +57,7 @@ test('expired/revoked or wrong account never returns access token',async()=>{
   }
 });
 test('logout clears cookies without touching Drive data',async()=>{
-  const r=await handler()(post({action:'forget'},cookieFor(saved)));assert.equal(r.status,200);assert.equal(r.headers.getSetCookie().length,2);assert.ok(r.headers.getSetCookie().every(c=>c.includes('Max-Age=0')));
+  const r=await handler()(post({action:'forget'},cookieFor(saved)));assert.equal(r.status,200);assert.equal(r.headers.getSetCookie().length,3);assert.ok(r.headers.getSetCookie().every(c=>c.includes('Max-Age=0')));
 });
 
 test('initial OAuth setup binds the discovered Drive identity to authenticated UID',async()=>{
@@ -78,4 +78,29 @@ test('setup renewal is unavailable for ordinary or expired setup cookies',async(
   for(const entry of [saved,{...saved,setupUntil:now-1}]){
     const r=await handler()(post({action:'renew-setup'},cookieFor(entry)));assert.equal(r.status,409);assert.equal((await r.json()).token,undefined);
   }
+});
+test('calendar offline scope uses separate cookie, is UID-bound, and renews after closure',async()=>{
+ const scope='https://www.googleapis.com/auth/calendar.app.created',name='__Host-quadra-calendar-v1';
+ const h=handler({fetcher:async(url,options)=>{
+   assert.match(url,/oauth2.googleapis.com\/token/);
+   return Response.json({token_type:'Bearer',scope,access_token:'calendar-short',refresh_token:options.body.get('grant_type')==='authorization_code'?'calendar-long':undefined,expires_in:3600});
+ }});
+ const start=await h(post({action:'start-calendar',persist:true})),u=new URL((await start.json()).url);
+ assert.equal(u.searchParams.get('scope'),scope);assert.equal(u.searchParams.get('access_type'),'offline');assert.equal(u.searchParams.get('code_challenge_method'),'S256');
+ const callback=await h(get('?code=ok&state='+u.searchParams.get('state'),firstCookie(start,flowName)));
+ assert.match(callback.headers.get('location'),/calendar-linked/);
+ const cookie=firstCookie(callback,name);assert.ok(callback.headers.getSetCookie().some(c=>c.startsWith(name+'=')&&c.includes('HttpOnly')&&c.includes('Max-Age=31536000')));
+ const r=await h(post({action:'renew-calendar'},cookie));assert.equal(r.status,200);assert.equal((await r.json()).token,'calendar-short');assert.ok(!JSON.stringify(r.headers).includes('calendar-long'));
+ assert.equal((await h(post({action:'renew-calendar'},cookieFor(saved)))).status,409);
+ assert.equal((await handler({authenticate:async()=>'bob'})(post({action:'renew-calendar'},cookie))).status,409);
+ const forget=await h(post({action:'forget-calendar'},cookie));assert.equal(forget.headers.getSetCookie().length,1);assert.match(forget.headers.getSetCookie()[0],/__Host-quadra-calendar-v1=.*Max-Age=0/);
+});
+test('popup exchange stores HttpOnly persistent Drive cookie and honors Google expiry',async()=>{
+ const h=handler({fetcher:async(url,options)=>{
+  if(url.includes('oauth2.googleapis.com/token')){assert.equal(options.body.get('redirect_uri'),ORIGIN);return Response.json({token_type:'Bearer',access_token:'short',refresh_token:'refresh',scope:'https://www.googleapis.com/auth/drive.file',expires_in:3600,refresh_token_expires_in:604800});}
+  return Response.json({user:{permissionId:'drive1'}});
+ }});
+ const req=new Request(ENDPOINT,{method:'POST',headers:{Origin:ORIGIN,'Content-Type':'application/json','Authorization':'Bearer mock','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({action:'exchange-drive',account:'drive1',code:'code',persist:true})});
+ const r=await h(req);assert.equal(r.status,200);assert.match(r.headers.get('set-cookie'),/Max-Age=604800/);assert.equal((await r.json()).refresh,undefined);
+ assert.equal((await h(post({action:'exchange-drive',account:'drive1',code:'code',persist:true}))).status,403);
 });

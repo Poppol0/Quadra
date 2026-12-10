@@ -48,10 +48,13 @@ export function calendarApi(token,guard,fetcher=fetch){
   };
 }
 const eventShape=e=>JSON.stringify([e.summary||'',e.description||'',e.start?.date,e.end?.date,e.transparency,e.visibility,e.reminders?.useDefault, e.reminders?.overrides||[]]);
-export async function reconcileCalendar(api,settings,desired,today){
+export async function reconcileCalendar(api,settings,desired,today,{progress=()=>{},guard=()=>true,concurrency=3}={}){
+  const check=()=>{if(!guard())throw Error('Sincronizzazione sospesa. Gli eventi già aggiornati restano validi.');};
+  const pool=async(items,work)=>{let cursor=0,error=null;const workers=Array.from({length:Math.min(concurrency,items.length)},async()=>{while(!error&&cursor<items.length){const item=items[cursor++];try{check();await work(item);}catch(e){error=e;}}});await Promise.all(workers);if(error)throw error;};
   const base='calendars/'+enc(settings.calendarId)+'/events',binding=settings.binding;
   const remote=[];let page='';
   do{
+    check();progress({phase:'reading',done:remote.length,total:0});
     const query=new URLSearchParams({privateExtendedProperty:'quadraBinding='+binding,showDeleted:'false',maxResults:'2500',timeMin:today+'T00:00:00+03:00'});
     if(page)query.set('pageToken',page);
     const data=await api(base+'?'+query);
@@ -61,8 +64,9 @@ export async function reconcileCalendar(api,settings,desired,today){
   const future=e=>(e.start?.date||e.start?.dateTime?.slice(0,10)||'')>=today;
   const managed=remote.filter(e=>e.extendedProperties?.private?.quadraBinding===binding&&e.extendedProperties.private.quadraKey&&future(e)&&e.status!=='cancelled');
   const byKey=new Map();for(const e of managed){const k=e.extendedProperties.private.quadraKey;if(!byKey.has(k))byKey.set(k,[]);byKey.get(k).push(e);}
-  const keep=new Set();let created=0,updated=0,removed=0;
-  for(const {key,...fields} of desired){
+  const keep=new Set();let created=0,updated=0,removed=0,done=0;
+  progress({phase:'updating',done,total:desired.length});
+  await pool(desired,async({key,...fields})=>{
     const k=await hash(key),id=await hash(binding+':'+key);
     const body={...fields,extendedProperties:{private:{quadraBinding:binding,quadraKey:k}}};
     const existing=byKey.get(k)?.[0];
@@ -78,7 +82,10 @@ export async function reconcileCalendar(api,settings,desired,today){
         else throw Error('Conflitto identificativo: nessun evento estraneo modificato.');
       }
     }
-  }
-  for(const e of managed)if(!keep.has(e.id)){await api(base+'/'+enc(e.id),'DELETE');removed++;}
+    progress({phase:'updating',done:++done,total:desired.length});
+  });
+  const obsolete=managed.filter(e=>!keep.has(e.id));done=0;
+  progress({phase:'removing',done,total:obsolete.length});
+  await pool(obsolete,async e=>{await api(base+'/'+enc(e.id),'DELETE');removed++;progress({phase:'removing',done:++done,total:obsolete.length});});
   return {created,updated,removed};
 }

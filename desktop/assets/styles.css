@@ -445,3 +445,5 @@ body.midnight .settings-block h3::before{background:#FF7A1A}
 @media(max-width:680px){.qcal-fields,.qcal-toggles{grid-template-columns:1fr}.qcal-intro{flex-wrap:wrap}.qcal-actions{justify-content:flex-start}}
 
 [data-account-cloud-files-keep][hidden],[data-account-cloud-files-config][hidden]{display:none!important}
+
+[data-account-cloud-backup-config][hidden]{display:none!important}

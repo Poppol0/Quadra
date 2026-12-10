@@ -41,3 +41,11 @@ test('diagnostica 403 specifica per API non attiva, scope e quota senza esporre 
   await assert.rejects(api('calendars','POST',{}),e=>e.status===403&&e.reason===expected&&!e.message.includes('private Google payload'));
  }
 });
+test('parallel sync reports progress, bounds concurrency and does not delete after failure',async()=>{
+ const desired=projectEvents(state,settings,day,model),progress=[];let active=0,peak=0,deletes=0;
+ const remote=[{id:'obsolete',start:{date:'2027-01-01'},extendedProperties:{private:{quadraBinding:settings.binding,quadraKey:'obsolete'}}}];
+ const api=async(path,method='GET',body)=>{if(path.includes('?'))return {items:remote};if(method==='DELETE'){deletes++;return null;}if(method==='POST'){active++;peak=Math.max(peak,active);await new Promise(r=>setTimeout(r,10));active--;return {id:body.id};}};
+ const result=await reconcileCalendar(api,settings,desired,day,{progress:p=>progress.push(p),concurrency:2});
+ assert.equal(result.created,3);assert.equal(peak,2);assert.equal(deletes,1);assert.ok(progress.some(p=>p.phase==='updating'&&p.done===desired.length));
+ deletes=0;await assert.rejects(reconcileCalendar(async(path,method='GET')=>{if(path.includes('?'))return {items:remote};if(method==='DELETE')deletes++;throw Error('offline');},settings,desired,day));assert.equal(deletes,0);
+});

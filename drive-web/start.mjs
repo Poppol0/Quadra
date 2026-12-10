@@ -1,3 +1,4 @@
+import {googleCode} from './google-code.mjs';
 import {restoreAttachmentSession} from './attachment-session.mjs';
 import {installCalendar} from './calendar-ui.mjs';
 import {initializeApp} from 'firebase/app';
@@ -525,6 +526,7 @@ const driveConnected=()=>!!(activeSettings?.mode==='drive'&&drive.valid()&&drive
 function refreshIndicators(){
   pwaUpdates?.render();
   for(const n of document.querySelectorAll('[data-account-device-reset]')){const hidden=!resetOwner||(activeSettings?.mode==='drive'&&!driveConnected());if(n.hidden!==hidden)n.hidden=hidden;}
+  for(const n of document.querySelectorAll('[data-account-cloud-backup-config]')){if(n.hidden===!!cloudBackupConfig)n.hidden=!cloudBackupConfig;}
   for(const n of document.querySelectorAll('[data-account-cloud-files-keep],[data-account-cloud-files-config]')){const hidden=!cloudFilesConfig||(n.hasAttribute('data-account-cloud-files-keep')&&!longEnabled);if(n.hidden!==hidden)n.hidden=hidden;}
   for(const [selector,value] of [['[data-cloud-files-status]',cloudFilesView.status],['[data-cloud-files-history-status]',cloudFilesView.historyStatus],['[data-cloud-files-folder]',cloudFilesView.folderName||'Da configurare']])for(const n of document.querySelectorAll(selector))if(n.textContent!==value)n.textContent=value;
   for(const [selector,value] of [['[data-cloud-backup-status]',cloudBackupView.status],['[data-cloud-backup-folder]',cloudBackupView.folderName||'Drive privato da configurare'],['[data-cloud-backup-quota]',cloudBackupView.quota]])for(const n of document.querySelectorAll(selector))if(n.textContent!==value)n.textContent=value;
@@ -683,6 +685,31 @@ async function reuseCloudBackupToken(user,stamp){
     return true;
   }catch(e){backupDrive.clear();if(guard())backupStatus('Cartella backup da verificare: '+errText(e)+' Usa Configura / collega Drive.');return false;}
 }
+let backupRenewal=null,backupRetryAfter=0;
+async function restoreCloudBackup(user=activeUser,stamp=epoch,{force=false}={}){
+  if(!backupOwner()||!cloudBackupConfig||!navigator.onLine||!current(user,stamp))return false;
+  if(backupConnected())return true;
+  if(backupRenewal)return backupRenewal;
+  if(!force&&Date.now()<backupRetryAfter)return false;
+  const guard=()=>current(user,stamp)&&backupOwner(),selected=cloudBackupConfig;
+  backupRenewal=(async()=>{
+    backupDrive.onClear=()=>removeDriveSession(sessionStorage,backupNamespace());
+    const cached=readDriveSession(sessionStorage,backupNamespace(),selected.account);
+    let restored=!!(cached&&await backupDrive.restore(cached,selected,guard));
+    if(!restored&&rememberDevice()&&longEnabled&&guard()){
+      const record=await longDrive.renew(user,selected);
+      restored=!!(record&&await backupDrive.restore(record,selected,guard));
+    }
+    if(!restored)return reuseCloudBackupToken(user,stamp);
+    if(!guard()||backupDrive.identity?.emailAddress?.toLowerCase()!==user.email?.toLowerCase()||cloudBackupConfig?.folderId!==selected.folderId)throw Error('Account o cartella backup cambiati.');
+    await new CloudBackupDrive(backupDrive,guard).privateFolder(selected.folderId);
+    if(!guard())return false;
+    saveDriveSession(sessionStorage,backupNamespace(),selected.account,{account:selected.account,token:backupDrive.token,expires:backupDrive.expires});
+    backupStatus('Drive privato collegato. Ultimo backup verificato: '+(cloudBackupLastDay||'nessuno')+'.');
+    return true;
+  })().catch(()=>{if(guard())backupDrive.clear();return false;}).finally(()=>{backupRenewal=null;backupRetryAfter=Date.now()+60000;});
+  return backupRenewal;
+}
 async function loadCloudBackup(user,s,stamp){
   if(s.mode!=='cloud'||cloudSession?.role!=='owner'||!current(user,stamp))return;
   cloudBackupCoordinator=new CloudBackupCoordinator({db:getFirestore(firebaseApp),user,space:s.spaceId,guard:()=>current(user,stamp)});
@@ -693,24 +720,22 @@ async function loadCloudBackup(user,s,stamp){
     if(cloudBackupConfig){
       cloudBackupView.folderName=cloudBackupConfig.folderName;
       cloudBackupLastDay=(await store.read('cloud-backup-verified:'+cloudBackupConfig.folderId))?.day||null;
-      backupDrive.onClear=()=>removeDriveSession(sessionStorage,backupNamespace());
-      const saved=readDriveSession(sessionStorage,backupNamespace(),cloudBackupConfig.account);
-      if(saved&&await backupDrive.restore(saved,cloudBackupConfig,()=>current(user,stamp))){
-        try{await new CloudBackupDrive(backupDrive,()=>current(user,stamp)&&backupOwner()).privateFolder(cloudBackupConfig.folderId);}
-        catch(e){backupDrive.clear();throw e;}
-        backupStatus('Drive collegato. Ultimo backup verificato: '+(cloudBackupLastDay||'nessuno')+'.');
-        void automaticCloudBackup();
-      }else if(await reuseCloudBackupToken(user,stamp)){void automaticCloudBackup();}
+      if(await restoreCloudBackup(user,stamp,{force:true})){void automaticCloudBackup();}
       else backupStatus('Ricollega Google Drive per i backup. Ultimo backup verificato su questo dispositivo: '+(cloudBackupLastDay||'nessuno')+'.');
     }else backupStatus('Seleziona o crea una cartella privata per i backup JSON.');
   }catch(e){if(current(user,stamp))backupStatus(e.code==='permission-denied'?'Backup non ancora abilitato: aggiorna le regole Firestore.':errText(e));}
   if(current(user,stamp)&&navigator.onLine)void backupDrive.prepareToken().catch(()=>{});
 }
-async function connectCloudBackup(user,s){
+async function connectCloudBackup(user,s,{configure=false}={}){
   if(!backupOwner())throw Error('Solo il proprietario può configurare il backup.');
   const stamp=epoch,guard=()=>current(user,stamp)&&backupOwner();
   const coordinator=cloudBackupCoordinator||new CloudBackupCoordinator({db:getFirestore(firebaseApp),user,space:s.spaceId,guard});
   cloudBackupCoordinator=coordinator;
+  if(cloudBackupConfig&&!configure&&rememberDevice()&&longEnabled){
+    if(await restoreCloudBackup(user,stamp,{force:true}))return;
+    if(guard())await keepDriveAuthorization(user,{account:cloudBackupConfig.account,accountEmail:user.email},'backup');
+    return;
+  }
   // Preload GIS; request the OAuth popup directly from a user click.
   if(!backupDrive.tokenReady){await backupDrive.prepareToken();backupStatus('Premi nuovamente Configura / collega Drive per autorizzare.');return;}
   if(cloudBackupPromise)throw Error('Attendi il completamento del backup in corso.');
@@ -746,6 +771,7 @@ async function connectCloudBackup(user,s){
   setTimeout(()=>void automaticCloudBackup(),0);
 }
 async function runCloudBackup(automatic){
+  if(!backupConnected())await restoreCloudBackup();
   if(!backupConnected())throw Error('Collega il Drive privato del proprietario nelle Impostazioni.');
   if(cloudBackupPromise){if(automatic)return cloudBackupPromise;await cloudBackupPromise.catch(()=>{});}
   if(!backupConnected())throw Error('Ricollega Google Drive.');
@@ -773,7 +799,7 @@ async function runCloudBackup(automatic){
 }
 async function automaticCloudBackup(){
   if(pwaUpdates?.applying||handlingAccount||!backupOwner()||!cloudBackupConfig)return;
-  if(!backupConnected()){if(backupDrive.token)backupStatus('Autorizzazione Drive scaduta: ricollega per il backup giornaliero.');return;}
+  if(!backupConnected()&&!await restoreCloudBackup()){backupStatus('Cartella backup memorizzata. Accesso Drive da rinnovare.');return;}
   const day=backupDay();if(cloudBackupLastDay===day||cloudBackupAttemptDay===day||cloudBackupPromise)return;
   cloudBackupAttemptDay=day;
   try{await runCloudBackup(true);}catch(e){if(backupOwner())backupStatus('Backup giornaliero non completato: '+errText(e)+' Ricollega Drive o esegui il backup manuale.');}
@@ -797,7 +823,7 @@ async function restoreCloudFiles(user=activeUser,stamp=epoch,{force=false}={}){
   if(!force&&Date.now()<filesRetryAfter)return false;
   const guard=()=>current(user,stamp)&&filesGuard(),selected=cloudFilesConfig;
   filesRenewal=(async()=>{
-    const local=await store.read('cloud-files-account');
+    const local=(await store.read('cloud-files-account'))||(cloudSession.role==='owner'?{account:selected.account,accountEmail:user.email}:null);
     if(!guard())return false;
     attachmentDrive.onClear=()=>removeDriveSession(sessionStorage,filesNamespace());
     const restored=await restoreAttachmentSession({local,user,guard,drive:attachmentDrive,
@@ -806,21 +832,52 @@ async function restoreCloudFiles(user=activeUser,stamp=epoch,{force=false}={}){
       verify:async()=>{if(!filesConnected()||cloudFilesConfig?.folderId!==selected.folderId)throw Error('Cartella allegati cambiata.');await filesService().folder({owner:cloudSession.role==='owner'});},
       save:(account,record)=>saveDriveSession(sessionStorage,filesNamespace(),account,record)});
     if(!restored||!guard()){if(guard()){attachmentDrive.clear();filesStatus('Cartella memorizzata. Accesso Drive da rinnovare.');}return false;}
+    await store.write('cloud-files-account',local);
     filesStatus('Drive allegati collegato. Cartella memorizzata.');
     return true;
   })().catch(()=>{if(guard())attachmentDrive.clear();return false;}).finally(()=>{filesRenewal=null;filesRetryAfter=Date.now()+60000;});
   return filesRenewal;
 }
+const driveOAuthScope='https://www.googleapis.com/auth/drive.file';
+async function keepDriveAuthorization(user,local,kind){
+  const stamp=epoch,guard=()=>current(user,stamp)&&filesGuard();
+  if(!rememberDevice()||!longEnabled)throw Error('Seleziona Rimani connesso per mantenere l’accesso Google.');
+  if(!local?.account||local.accountEmail?.toLowerCase()!==user.email?.toLowerCase())throw Error('Account Google non associato.');
+  try{
+    await attachmentDrive.prepareToken();
+    const code=await googleCode(driveConfig.clientId,driveOAuthScope,user.email);
+    const record=await longDrive.exchange(user,'drive',code,local.account,true);
+    if(!guard())return;
+    // The persistent cookie was set by a same-origin POST in this PWA.
+    localStorage.removeItem('quadra-drive-logout-v1');
+    const target=kind==='backup'?backupDrive:attachmentDrive;
+    if(!await target.restore(record,local,guard))throw Error('Account Drive non verificato.');
+    if(kind==='backup'){
+      await new CloudBackupDrive(backupDrive,guard).privateFolder(cloudBackupConfig.folderId);
+      saveDriveSession(sessionStorage,backupNamespace(),local.account,record);backupStatus('Drive privato collegato con rinnovo automatico.');
+    }else{
+      await filesService().folder({owner:cloudSession.role==='owner'});
+      saveDriveSession(sessionStorage,filesNamespace(),local.account,record);filesStatus('Drive allegati collegato con rinnovo automatico.');
+    }
+    filesRetryAfter=0;backupRetryAfter=0;
+    if(cloudBackupConfig&&backupOwner())void restoreCloudBackup(user,stamp,{force:true}).then(ok=>{if(ok)void automaticCloudBackup();});
+    if(cloudFilesConfig&&!filesConnected())void restoreCloudFiles(user,stamp,{force:true});
+  }catch(e){
+    if(!guard())return;
+    // Redirect PKCE is needed when Google declines to return an offline refresh credential.
+    if(!await ask('Autorizzazione Google','Il collegamento nella finestra non è riuscito. Vuoi usare il collegamento Google a pagina intera? La cartella non cambia.',[['Annulla',false],['Continua',true]]))throw e;
+    const url=await longDrive.begin(user,local,true);
+    if(url&&guard()){sessionStorage.setItem('quadra-files-oauth-return',user.uid);localStorage.removeItem('quadra-drive-logout-v1');location.assign(url);}
+  }
+}
 async function keepCloudFiles(user,s){
   if(!filesGuard()||!cloudFilesConfig)throw Error('Configura prima una cartella allegati.');
   if(!rememberDevice())throw Error('Per mantenere il collegamento, accedi a Quadra selezionando Rimani connesso.');
   if(!longEnabled)throw Error('Il rinnovo duraturo del Drive non è disponibile.');
-  const stamp=epoch,local=await store.read('cloud-files-account');
+  const stamp=epoch,local=(await store.read('cloud-files-account'))||(cloudSession.role==='owner'?{account:cloudFilesConfig.account,accountEmail:user.email}:null);
   if(!local?.account||local.accountEmail?.toLowerCase()!==user.email?.toLowerCase())throw Error('Collega prima Google Drive con la stessa email di Quadra.');
   if(!current(user,stamp))return;
-  // Explicit consent to an offline, encrypted refresh credential; the folder is unchanged.
-  const url=await longDrive.begin(user,local,true);
-  if(url&&current(user,stamp)){sessionStorage.setItem('quadra-files-oauth-return',user.uid);localStorage.removeItem('quadra-drive-logout-v1');location.assign(url);}
+  await keepDriveAuthorization(user,local,'files');
 }
 async function loadCloudFiles(user,s,stamp){
   cloudFilesDirectory=new CloudAttachmentDirectory({db:getFirestore(firebaseApp),user,space:s.spaceId,guard:()=>current(user,stamp)});
@@ -841,7 +898,7 @@ async function connectCloudFiles(user,s,{configure=false}={}){
   // Ordinary reconnection does not reopen the folder chooser.
   if(!configure&&cloudFilesConfig&&filesConnected())return;
   if(!configure&&cloudFilesConfig&&rememberDevice()&&longEnabled){
-    const local=await store.read('cloud-files-account');
+    const local=(await store.read('cloud-files-account'))||(owner?{account:cloudFilesConfig.account,accountEmail:user.email}:null);
     if(local?.account&&local.accountEmail?.toLowerCase()===user.email?.toLowerCase()){
       if(await restoreCloudFiles(user,stamp,{force:true}))return;
       if(guard())await keepCloudFiles(user,s);return;
@@ -1077,7 +1134,7 @@ function installControls(user,s){
   statusObserver.observe(root,{childList:true,subtree:true});
   document.addEventListener('click',async e=>{
     const el=e.target.closest('button');if(!el||handlingAccount||pwaUpdates?.applying)return;
-    let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile','family-access','cloud-backup-connect','cloud-backup-now','cloud-files-connect','cloud-files-keep','cloud-files-config','cloud-files-share','cloud-files-history','device-reset'].find(k=>el.hasAttribute('data-account-'+k));
+    let cmd=['connect','keep','sync','backup','config','logout','permitdata','permitbackup','foldercopy','profile','family-access','cloud-backup-connect','cloud-backup-config','cloud-backup-now','cloud-files-connect','cloud-files-keep','cloud-files-config','cloud-files-share','cloud-files-history','device-reset'].find(k=>el.hasAttribute('data-account-'+k));
     if(el.hasAttribute('data-account-drive'))cmd=s.mode==='cloud'||driveConnected()?'sync':'connect';
     if(!cmd)return;
     if(syncBusy&&(cmd==='sync'||cmd==='connect'))return;
@@ -1122,6 +1179,8 @@ function installControls(user,s){
         await reviewHistoricalFolders(user);
       }else if(cmd==='cloud-backup-connect'){
         await connectCloudBackup(user,s);
+      }else if(cmd==='cloud-backup-config'){
+        await connectCloudBackup(user,s,{configure:true});
       }else if(cmd==='cloud-backup-now'){
         await runCloudBackup(false);notify('Backup JSON verificato.');
       }else if(cmd==='family-access'){
@@ -1274,8 +1333,10 @@ async function openArchive(user,raw,{connect,requireCache=false,pair=null,archiv
     opened=true;
     if(callbackResult&&sessionStorage.getItem('quadra-files-oauth-return')===user.uid){sessionStorage.removeItem('quadra-files-oauth-return');location.hash='settings';}
     if(familyAdded)location.hash='overview';
-    window.QuadraCalendar=installCalendar({namespace,clientId:driveConfig.clientId,guard:()=>opened&&current(user,stamp),snapshot:async()=>(await store.current()).state,prepare:()=>drive.prepareToken(),model:{occurrences:(...a)=>window.getCalendarOccurrences(...a),slot:(...a)=>window.recurrenceSlot(...a),planDates:(...a)=>window.planDates(...a)}});
+    window.QuadraCalendar=installCalendar({namespace,clientId:driveConfig.clientId,longDrive,user,remember:rememberDevice,callbackResult,guard:()=>opened&&current(user,stamp),snapshot:async()=>(await store.current()).state,prepare:()=>drive.prepareToken(),model:{occurrences:(...a)=>window.getCalendarOccurrences(...a),slot:(...a)=>window.recurrenceSlot(...a),planDates:(...a)=>window.planDates(...a)}});
     await scriptLoad('/app.js');
+    if(callbackResult==='calendar-linked')location.hash='settings';
+    void window.QuadraCalendar.start();
     if(s.mode==='drive')void refreshResetOwner(user,s);
     if(s.mode==='cloud'){
       let seen=(await store.read('cloud-base'))?.revision||0;
@@ -1325,7 +1386,7 @@ async function accountReady(user){
 }
 // Check only the static service worker script; no Firestore quota consumed.
 pwaUpdates=installPwaUpdates({workerUrl:path+'/sw.js',scope:path+'/',root,
-  canApply:()=>opened&&!resetInProgress&&!loading&&!handlingAccount&&!pendingSerial&&!syncBusy&&!autoQueued&&!timer&&!dirty&&!cloudBackupPromise&&!pendingDocument&&!filesRenewal&&!window.QuadraCalendar?.busy&&!window.QuadraPendingOperations?.()&&!document.querySelector('.modal-backdrop'),
+  canApply:()=>opened&&!resetInProgress&&!loading&&!handlingAccount&&!pendingSerial&&!syncBusy&&!autoQueued&&!timer&&!dirty&&!cloudBackupPromise&&!pendingDocument&&!filesRenewal&&!backupRenewal&&!window.QuadraCalendar?.busy&&!window.QuadraPendingOperations?.()&&!document.querySelector('.modal-backdrop'),
   onUnlock:()=>{if(dirty)armSync();}
 });
 auth.authStateReady().then(async()=>{
