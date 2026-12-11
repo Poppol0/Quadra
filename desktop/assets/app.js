@@ -44,6 +44,7 @@ async function initFamilyMembers(){
 const KINDS = [{id:'expense',label:'Uscita'},{id:'income',label:'Entrata'},{id:'benefit',label:'Buono pasto (non monetario)'},{id:'transfer',label:'Giroconto'},{id:'withdrawal',label:'Prelievo contanti'},{id:'investment',label:'Investimento'}];
 const PAGES = [
   {id:'overview',label:'Panoramica',icon:'layout-dashboard'},
+  {id:'control',label:'Da controllare',icon:'shield'},
   {id:'movements',label:'Movimenti',icon:'arrow-left-right'},
   {id:'exercises',label:'Bilanci annuali',icon:'calendar'},
   {id:'accounts',label:'Conti e saldi',icon:'wallet'},
@@ -205,7 +206,7 @@ function render(){
  $('#app').innerHTML=`<div class="layout">${navigation()}<main class="main"><header class="topbar"><div class="breadcrumbs"><span>Il tuo spazio</span>${icon('chevron-right',13)}<strong>${page.label}</strong></div><div class="mobile-top"><span class="brand-symbol quadra-brand">${quadraMark(32)}</span><span class="brand-title">Quadra</span></div><div class="top-actions"><span class="status-tag head-desktop">Offline sul PC</span><button class="icon-btn" data-action="theme" title="Scegli tema">${icon('palette',17)}</button><button class="btn primary desktop-add" data-action="add-tx">${icon('plus',16)}<span>Nuovo movimento</span></button></div></header>${infoStrip()}<section id="page-content">${renderPage()}</section></main>${bottomNav()}</div>`;
  if(ui.page==='settings')refreshCategorySearch();
 }
-function renderPage(){switch(ui.page){case 'overview':return renderOverview();case 'movements':return renderMovements();case 'exercises':return renderExercises();case 'accounts':return renderAccounts();case 'file-import':return renderImportPage();case 'recurring':return renderQuadraSchedule();case 'payments':return renderQuadraSchedule();case 'insights':return renderInsights();case 'budgets':return renderBudgets();case 'goals':return renderGoals();case 'family':return renderFamily();case 'settings':return renderSettings();default:return renderOverview();}}
+function renderPage(){switch(ui.page){case 'overview':return renderOverview();case 'control':return renderControl();case 'movements':return renderMovements();case 'exercises':return renderExercises();case 'accounts':return renderAccounts();case 'file-import':return renderImportPage();case 'recurring':return renderQuadraSchedule();case 'payments':return renderQuadraSchedule();case 'insights':return renderInsights();case 'budgets':return renderBudgets();case 'goals':return renderGoals();case 'family':return renderFamily();case 'settings':return renderSettings();default:return renderOverview();}}
 function kpi(name,value,note,ic='wallet',tone=''){return `<div class="card kpi"><div class="kpi-name"><span>${name}</span><span class="kpi-icon">${icon(ic,15)}</span></div><div class="kpi-amt money ${tone}">${value}</div><div class="kpi-note">${note}</div></div>`;}
 function sumChart(months){
  const incoming=months.map(m=>income(m));const outgoing=months.map(m=>spend(m));const top=Math.max(1,...incoming,...outgoing)*1.18;
@@ -243,7 +244,7 @@ function renderOverview(){
  </div>
  <div class="grid two-col section-spacer">
  <article class="card"><div class="card-top"><div><h2>Ultimi movimenti</h2><p class="subheading">Dal periodo selezionato</p></div><button class="btn ghost sm" data-nav="movements">Vedi tutti ${icon('chevron-right',13)}</button></div>${latest.length?latest.map(t=>renderListTx(t)).join(''):'<div class="empty">Non ci sono movimenti nel periodo selezionato. Prova un altro periodo oppure importa un estratto bancario.</div>'}</article>
- <article class="card"><div class="card-top"><div><h2>Regole per una contabilità chiara</h2><p class="subheading">Come leggere i dati della famiglia</p></div>${icon('shield',18)}</div><ul class="notice-list"><li><strong>Giroconti:</strong> spostano denaro tra conti, senza generare nuove spese.</li><li><strong>Prelievi:</strong> non sono automaticamente spese; registra gli acquisti in contanti separatamente.</li><li><strong>Spese annuali:</strong> possono essere accantonate nel budget senza duplicare i pagamenti effettivi.</li><li><strong>Buoni pasto:</strong> sono benefici non monetari e non aumentano il saldo bancario.</li><li><strong>Scadenze previste:</strong> non modificano le spese e i saldi finché non vengono confermate.</li><li><strong>Riconciliazione:</strong> verifica i saldi utilizzando gli estratti conto ufficiali.</li></ul><div class="card-foot"><span>Movimenti da verificare: ${state.transactions.filter(x=>x.confidence==='da verificare').length}</span><button class="btn ghost sm" data-nav="movements">Controlla</button></div></article>
+ ${controlSummary()}
  </div>`;
 }
 function renderListTx(t){
@@ -430,6 +431,7 @@ async function saveBackupToFolder(){
 }
 
 function onClick(e){
+ const ctl=e.target.closest("[data-control-expand],[data-control-transfer],[data-control-payment]");if(ctl){if(ctl.dataset.controlExpand){const k=ctl.dataset.controlExpand;if(controlExpanded.has(k))controlExpanded.delete(k);else controlExpanded.add(k);render();}else if(ctl.dataset.controlTransfer)void controlReconcileTransfer(ctl.dataset.controlTransfer);else if(ctl.dataset.controlPayment)void controlAssociatePayment(ctl.dataset.controlPayment);return;}
  const themeChoice=e.target.closest('[data-set-theme]');if(themeChoice){applyTheme(themeChoice.dataset.setTheme);themeChoice.closest('.modal-backdrop')?.remove();render();toast('Tema aggiornato');return;}
  const nav=e.target.closest('[data-nav]');if(nav){ui.page=nav.dataset.nav;ui.pageIndex=0;location.hash=ui.page;render();window.scrollTo(0,0);return;}
  const month=e.target.closest('[data-month]');if(month){ui.month=monthShift(ui.month,Number(month.dataset.month));ui.year=Number(ui.month.slice(0,4));ui.quarter=Math.ceil(Number(ui.month.slice(5,7))/3);ui.pageIndex=0;render();return;}

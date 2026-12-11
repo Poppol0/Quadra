@@ -432,6 +432,7 @@ function categorySuggestion(merchant,rawCategory){
  return {category:findImportCategory(rawCategory)||'',kind:'',from:''};
 }
 function candidateIsDuplicate(c,earlier){
+ if(Array.isArray(earlier.reconciliation_originals)&&earlier.reconciliation_originals.some(t=>candidateIsDuplicate(c,t)))return true;
  const similar=(a,b)=>{
    if(!a||!b)return false;
    if(a===b)return true;
@@ -579,4 +580,118 @@ function openMobileMenu(){
  const modal=document.createElement('div');modal.className='modal-backdrop';
  modal.innerHTML=`<div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="Menu completo"><div class="modal-head"><h2>Tutte le sezioni</h2><button class="icon-btn" data-close aria-label="Chiudi">${icon('x',18)}</button></div><p class="explain">Seleziona dove vuoi andare in Quadra.</p><div class="mobile-menu-grid">${PAGES.map(x=>`<button data-mobile-go="${x.id}" class="mobile-menu-choice ${ui.page===x.id?'selected':''}">${icon(x.icon,18)}<span>${x.label}</span>${icon('chevron-right',15)}</button>`).join('')}</div></div>`;
  document.body.append(modal);
+}
+
+// Quadra 1.1: actionable checks and explicit, conservative reconciliation.
+const controlDayDistance=(a,b)=>Math.abs(Date.parse(a+'T12:00:00Z')-Date.parse(b+'T12:00:00Z'))/86400000;
+const controlTransferText=t=>/giroconto|trasferimento tra (miei|propri|nostri) conti|versamento a conto/i.test(normMerchant(t.merchant+' '+(t.description||'')));
+function controlLeg(t){
+ if(!t.account_id||t.counterparty_account_id||t.payment_ref_id||(t.attachments||[]).length||t.reconciliation_originals||!Number.isSafeInteger(t.amount_cents)||t.amount_cents<=0)return '';
+ if(t.kind==='transfer')return t.account_direction==='in'?'in':'out';
+ if(controlTransferText(t))return t.kind==='expense'?'out':t.kind==='income'?'in':'';
+ return '';
+}
+function controlTransferPairs(rows){
+ const groups=new Map();
+ for(const t of rows){const leg=controlLeg(t);if(!leg)continue;const key=t.occurred_on+'|'+t.amount_cents;const g=groups.get(key)||{out:[],in:[]};g[leg].push(t);groups.set(key,g);}
+ const result=[];
+ for(const g of groups.values())if(g.out.length===1&&g.in.length===1&&g.out[0].account_id!==g.in[0].account_id)result.push({out:g.out[0],in:g.in[0]});
+ return result;
+}
+function controlDuplicatePairs(rows){
+ const seen=new Map(),res=[];
+ for(const t of rows){
+  if(!t.account_id||!normMerchant(t.merchant))continue;
+  const k=JSON.stringify([t.account_id,t.occurred_on,t.kind,t.account_direction||'out',t.amount_cents,normMerchant(t.merchant)]);
+  if(seen.has(k))res.push({first:seen.get(k),second:t});else seen.set(k,t);
+ }return res;
+}
+function controlMergedTransfer(out,incoming){
+ if(controlLeg(out)!=='out'||controlLeg(incoming)!=='in'||out.account_id===incoming.account_id||out.amount_cents!==incoming.amount_cents||out.occurred_on!==incoming.occurred_on)throw new Error('I due movimenti non sono più compatibili.');
+ const merged={...out,kind:'transfer',account_direction:'out',counterparty_account_id:incoming.account_id,confidence:'verificato',payment_method:'bank_transfer',reconciliation_originals:[structuredClone(out),structuredClone(incoming)]};
+ if(new TextEncoder().encode(JSON.stringify(merged)).length>29000)throw new Error('Registrazioni troppo grandi per la riconciliazione assistita.');
+ return merged;
+}
+function controlPaymentSuggestions(slots,rows){
+ const matches=[],byTx=new Map();
+ for(const s of slots){
+  const title=normMerchant(s.title);
+  if(title.length<4)continue;
+  const candidates=rows.filter(t=>{if(t.payment_ref_id||t.kind!==(s.movement_kind||'expense')||(s.owner!=='Famiglia'&&t.owner!==s.owner)||(s.account_id&&s.account_id!==t.account_id)||controlDayDistance(s.date,t.occurred_on)>7)return false;
+    const merchant=normMerchant(t.merchant),sameName=merchant===title||(merchant.length>=4&&(merchant.includes(title)||title.includes(merchant)));
+    return sameName&&(s.amount_type==='variable'||t.amount_cents===s.amount_cents);
+  });
+  if(candidates.length===1){const t=candidates[0];matches.push({slot:s,tx:t});byTx.set(t.id,(byTx.get(t.id)||0)+1);}
+ }
+ return matches.filter(m=>byTx.get(m.tx.id)===1);
+}
+function controlLastBalanceDate(a){return [a.opening_on,...state.statements.filter(s=>s.account_id===a.id).map(s=>s.period_end)].filter(d=>validDate(d)&&d<=today).sort().at(-1)||today;}
+function controlData(){
+ const rows=state.transactions,from=paymentDateShift(today,-12),to=paymentDateShift(today,1);
+ const pending=pendingPaymentSlots(from,to),overdue=pending.filter(s=>s.date<=today);
+ return {
+  transfers:controlTransferPairs(rows),duplicates:controlDuplicatePairs(rows),
+  payments:controlPaymentSuggestions(pending,rows),
+  noAccount:rows.filter(t=>t.kind!=='benefit'&&!t.account_id),
+  noCategory:rows.filter(t=>!categoryById(t.category)||categoryLabel(t.category)==='Da classificare'),
+  incomplete:rows.filter(t=>isAccountTransfer(t.kind)&&(!t.account_id||!t.counterparty_account_id)),
+  review:rows.filter(t=>t.confidence==='da verificare'||t.owner==='Non attribuito'),
+  overdue,unknownDates:state.recurring.filter(r=>paymentIsActive(r)&&!calendarDateKnown(r)),
+  statements:state.statements.filter(s=>reconciliation(s).diff!==0),
+  budgets:state.budgets.filter(b=>sum(expenses(monthTx(today.slice(0,7))).filter(t=>t.category===b.category&&(b.owner==='Famiglia'||t.owner===b.owner)))>b.amount_cents),
+  balances:state.accounts.filter(a=>activeAccount(a)&&balanceAt(a.id,today)===null),
+  staleBalances:state.accounts.filter(a=>activeAccount(a)&&balanceAt(a.id,today)!==null&&controlDayDistance(controlLastBalanceDate(a),today)>60),
+ };
+}
+const controlLabels={transfers:'Giroconti da abbinare',payments:'Pagamenti da associare',duplicates:'Possibili duplicati',noAccount:'Movimenti senza conto',noCategory:'Movimenti da classificare',incomplete:'Trasferimenti da completare',review:'Movimenti da verificare',overdue:'Scadenze da confermare (ultimi 12 mesi)',unknownDates:'Ricorrenze con data da verificare',statements:'Estratti conto con scostamenti',budgets:'Budget superati (mese corrente)',balances:'Conti senza saldo verificato',staleBalances:'Saldi da verificare (oltre 60 giorni)'};
+function controlSummary(){
+ const data=controlData(),entries=Object.entries(controlLabels);
+ return `<article class="card"><div class="card-top"><div><h2>Da controllare</h2><p class="subheading">Tutta la famiglia · anomalie e suggerimenti</p></div>${icon('shield',18)}</div><ul class="notice-list">${entries.filter(([k])=>data[k].length).slice(0,6).map(([k,label])=>`<li><strong>${data[k].length}</strong> · ${label}</li>`).join('')||'<li>Nessuna anomalia rilevata nei controlli disponibili.</li>'}</ul><div class="card-foot"><span>Quadra 1.1</span><button class="btn primary sm" data-nav="control">Apri centro di controllo</button></div></article>`;
+}
+const controlSlotKey=s=>[s.kind,s.id,s.slot].join('|');
+const controlTxLine=t=>`${formatDate(t.occurred_on)} · ${esc(t.merchant||categoryLabel(t.category))} · ${fmt(t.amount_cents)} · ${esc(accountName(t.account_id))}`;
+let controlExpanded=new Set(),controlBusy=false;
+function controlItem(key,x){
+ const button=(label,attr,value)=>`<button class="btn ghost sm" ${attr}="${esc(value)}">${label}</button>`;
+ if(key==='transfers')return `<div><strong>${esc(accountName(x.out.account_id))} → ${esc(accountName(x.in.account_id))} · ${fmt(x.out.amount_cents)}</strong><small>${controlTxLine(x.out)} / ${controlTxLine(x.in)}</small></div>${button('Riconcilia','data-control-transfer',x.out.id+'|'+x.in.id)}`;
+ if(key==='payments')return `<div><strong>${esc(x.slot.title)} · ${formatDate(x.slot.date)}</strong><small>${controlTxLine(x.tx)}</small></div>${button('Associa','data-control-payment',controlSlotKey(x.slot)+'|'+x.tx.id)}`;
+ if(key==='duplicates')return `<div><strong>${controlTxLine(x.second)}</strong><small>Possibile doppione: verifica entrambi, nessuna eliminazione automatica.</small></div><div class="control-actions">${button('Primo','data-edit-tx',x.first.id)}${button('Secondo','data-edit-tx',x.second.id)}</div>`;
+ if(key==='overdue')return `<div><strong>${esc(x.title)} · ${fmt(x.amount_cents)}</strong><small>${formatDate(x.date)} · ${esc(x.owner)}</small></div>${button('Conferma','data-confirm-slot',controlSlotKey(x))}`;
+ if(key==='unknownDates')return `<strong>${esc(x.title)} · ${esc(x.owner)}</strong>${button('Verifica','data-edit-rec',x.id)}`;
+ if(key==='statements')return `<div><strong>${esc(accountName(x.account_id))} · ${fmt(reconciliation(x).diff)}</strong><small>${formatDate(x.period_start)} – ${formatDate(x.period_end)}</small></div>${button('Apri estratto','data-stmt-edit',x.id)}`;
+ if(key==='budgets')return `<strong>${esc(categoryLabel(x.category))} · ${esc(x.owner)}</strong>${button('Apri budget','data-edit-budget',x.id)}`;
+ if(key==='staleBalances')return `<div><strong>${esc(accountName(x.id))}</strong><small>Ultimo saldo di riferimento: ${formatDate(controlLastBalanceDate(x))}</small></div>${button('Conti e saldi','data-nav','accounts')}`;
+ if(key==='balances')return `<strong>${esc(accountName(x.id))}</strong>${button('Imposta saldo','data-account-edit',x.id)}`;
+ return `<div><strong>${controlTxLine(x)}</strong><small>${esc(x.owner||'Non attribuito')}</small></div>${button('Verifica','data-edit-tx',x.id)}`;
+}
+function renderControl(){
+ const data=controlData();
+ return `${pageHead('Centro di controllo','Quadra 1.1 · Tutta la famiglia. Controlli operativi, senza modifiche automatiche.')}
+ <article class="card"><div class="card-top"><div><h2>Servizi e archivio</h2><p class="subheading">Stato sul dispositivo corrente · nessun nuovo accesso richiesto</p></div>${icon('shield',18)}</div>${window.QuadraControlServices?.()||'<p class="explain">Archivio locale. Servizi Google non configurati in questa modalità.</p>'}<div class="card-foot"><button class="btn ghost sm" data-nav="settings">Apri impostazioni</button></div></article>
+ <div class="grid two-col section-spacer">${Object.entries(controlLabels).map(([key,label])=>{const rows=data[key],limit=controlExpanded.has(key)?rows.length:8;return `<article class="card"><div class="card-top"><div><h2>${label}</h2><p class="subheading">${rows.length?'Da verificare':'Nessuna segnalazione'}</p></div><span class="badge ${rows.length?'warn':'soft'}">${rows.length}</span></div>${rows.slice(0,limit).map(x=>`<div class="control-row">${controlItem(key,x)}</div>`).join('')}${rows.length>8?`<button class="btn ghost sm" data-control-expand="${key}">${controlExpanded.has(key)?'Mostra meno':'Mostra tutti ('+rows.length+')'}</button>`:''}</article>`;}).join('')}</div>
+ <p class="form-hint section-spacer">Le proposte di abbinamento non sono certezze. Per i giroconti vengono proposti solo abbinamenti univoci dello stesso giorno, importo e segno opposto su conti distinti, con indicazione di giroconto. Documenti, pagamenti già associati e coppie ambigue restano da verificare manualmente. Le scadenze arretrate considerate coprono gli ultimi 12 mesi.</p>`;
+}
+async function controlCommit(transform){
+ if(controlBusy)return;controlBusy=true;
+ let previous=null;
+ try{
+  await fetchJSON('/api/pre-import-backup',{method:'POST'});
+  previous=state.transactions;state.transactions=transform(previous);
+  await persistLocal();render();toast('Riconciliazione salvata. Copia di sicurezza conservata.');
+ }catch(e){if(previous)state.transactions=previous;render();toast(e.message||'Riconciliazione non riuscita',true);}
+ finally{controlBusy=false;}
+}
+async function controlReconcileTransfer(raw){
+ const [a,b]=raw.split('|'),pair=controlTransferPairs(state.transactions).find(p=>p.out.id===a&&p.in.id===b);
+ if(!pair){toast('Proposta non più disponibile.',true);return;}
+ if(!confirm('Riconciliare queste due registrazioni in un unico giroconto? I saldi dei due conti restano identici. Le registrazioni originali saranno conservate nel movimento e in una copia di sicurezza.'))return;
+ const initial=JSON.stringify(pair);
+ await controlCommit(rows=>{const p=controlTransferPairs(rows).find(v=>v.out.id===a&&v.in.id===b);if(!p||JSON.stringify(p)!==initial)throw new Error('I movimenti sono cambiati: verifica di nuovo.');return rows.filter(t=>t.id!==b).map(t=>t.id===a?controlMergedTransfer(p.out,p.in):t);});
+}
+async function controlAssociatePayment(raw){
+ const [kind,id,slot,txid]=raw.split('|'),match=controlData().payments.find(m=>controlSlotKey(m.slot)===[kind,id,slot].join('|')&&m.tx.id===txid);
+ if(!match){toast('Proposta non più disponibile.',true);return;}
+ if(!confirm('Associare il movimento esistente a '+match.slot.title+'? Non verrà creato un nuovo pagamento.'))return;
+ const initial=JSON.stringify(match);
+ await controlCommit(rows=>{const m=controlData().payments.find(p=>controlSlotKey(p.slot)===[kind,id,slot].join('|')&&p.tx.id===txid);if(!m||JSON.stringify(m)!==initial)throw new Error('La proposta è cambiata: verifica di nuovo.');return rows.map(t=>t.id===txid?{...t,payment_ref_kind:kind,payment_ref_id:id,payment_slot:slot}:t);});
 }

@@ -89,7 +89,7 @@ function login(){
   freshLogin=true;
   opened=false;uid=null;activeUser=null;drive.clear();clearDriveSessions(sessionStorage);
   root.innerHTML=baseHTML('PASSAGGIO 1 DI 4','Accedi al tuo spazio',
-    '<p>Accedi con Google oppure con email e password. Poi scegli dove conservare i tuoi conti.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><label class="account-check"><input type="checkbox" name="remember" checked> Rimani connesso su questo dispositivo</label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button></form><p class="welcome-note">Quadra 1.0 · Archivio familiare personale.</p>');
+    '<p>Accedi con Google oppure con email e password. Poi scegli dove conservare i tuoi conti.</p><form class="welcome-actions" id="account-login"><label>Email<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><label class="account-check"><input type="checkbox" name="remember" checked> Rimani connesso su questo dispositivo</label><button type="submit" class="btn primary">Accedi</button><button type="button" class="btn" data-create>Crea account</button><button type="button" class="btn ghost" data-reset>Recupera password</button><div class="welcome-divider">oppure</div><button type="button" class="btn" data-google>Continua con Google</button></form><p class="welcome-note">Quadra 1.1 · Archivio familiare personale.</p>');
   const form=root.querySelector('form'),email=()=>form.elements.email.value.trim(),password=()=>form.elements.password.value;
   form.onsubmit=e=>{e.preventDefault();void busyUI(async()=>{await setRemember(form.elements.remember.checked);await signInWithEmailAndPassword(auth,email(),password());})(e);};
   button('create',()=>{if(!loading)register(email(),form.elements.remember.checked);});
@@ -525,6 +525,14 @@ const statuses={'write-busy':'Un altro dispositivo sta aggiornando Drive, oppure
 const driveConnected=()=>!!(activeSettings?.mode==='drive'&&drive.valid()&&drive.identity?.permissionId===activeSettings.account);
 function refreshIndicators(){
   pwaUpdates?.render();
+  const serviceValues={
+    archive:statusText,
+    files:activeSettings?.mode==='cloud'?cloudFilesView.status:activeSettings?.mode==='drive'?(driveConnected()?'Archivio Drive collegato.':'Accesso Drive da verificare.'):'Allegati conservati nell’archivio locale.',
+    backup:activeSettings?.mode==='cloud'?(cloudSession?.role==='owner'?cloudBackupView.status+' Ultimo giorno verificato: '+(cloudBackupLastDay||'non disponibile')+'.':'Backup gestito dal proprietario dello spazio.'):activeSettings?.mode==='drive'?'Backup nella cartella Drive configurata. Verifica l’esito in Impostazioni.':'Backup locale: verifica le copie in Impostazioni.',
+    calendar:window.QuadraCalendar?.status||'Disponibile in Impostazioni.'
+  };
+  for(const [key,value] of Object.entries(serviceValues))for(const n of document.querySelectorAll('[data-control-service="'+key+'"]'))if(n.textContent!==value)n.textContent=value;
+
   for(const n of document.querySelectorAll('[data-account-device-reset]')){const hidden=!resetOwner||(activeSettings?.mode==='drive'&&!driveConnected());if(n.hidden!==hidden)n.hidden=hidden;}
   for(const n of document.querySelectorAll('[data-account-cloud-backup-config]')){if(n.hidden===!!cloudBackupConfig)n.hidden=!cloudBackupConfig;}
   for(const n of document.querySelectorAll('[data-account-cloud-files-keep],[data-account-cloud-files-config]')){const hidden=!cloudFilesConfig||(n.hasAttribute('data-account-cloud-files-keep')&&!longEnabled);if(n.hidden!==hidden)n.hidden=hidden;}
@@ -1126,6 +1134,8 @@ async function restartOwnerSetup(user,s){
   }catch(error){root.inert=false;resetInProgress=false;fatal(error);}
 }
 function installControls(user,s){
+  window.QuadraControlServices=()=>'<div class="control-services">'+[['archive','Archivio e sincronizzazione'],['files','Google Drive · allegati'],['backup','Backup'],['calendar','Google Calendar']].map(([key,label])=>'<div class="control-service"><strong>'+label+'</strong><p role="status" data-control-service="'+key+'" '+(key==='calendar'?'data-control-calendar':'')+'>Stato in verifica…</p></div>').join('')+'</div>';
+
   resetOwner=s.mode==='cloud'?cloudSession?.role==='owner'&&cloudSession.id===s.spaceId:s.mode==='local'||s.mode==='folder';
   window.QuadraDrive={startup:async()=>{},controls:()=>['drive','cloud'].includes(s.mode)?'<button type="button" class="btn sm" data-account-drive>Sincronizza</button>':''};
   window.QuadraLocalFolder={...window.QuadraLocalFolder,persist:async()=>{schedule();},controls:()=>renderAccountPanel(user,s,statusText,activeProfile,cloudSession,cloudBackupView,cloudFilesView,resetOwner)};
