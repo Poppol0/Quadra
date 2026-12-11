@@ -17,14 +17,61 @@ const defaultAccount=(owner,kind='expense')=>kind==='benefit'?'':(state.accounts
 const accountById=(id)=>state.accounts.find(x=>x.id===id);
 function accountName(id){const a=accountById(id);return a?`${a.owner} · ${a.label}`:id?'Conto non trovato':'Da attribuire';}
 function accountOpts(selected='',cash=true){return `<option value="" ${!selected?'selected':''}>Da attribuire (non riconciliato)</option>`+state.accounts.filter(a=>(cash||a.type==='bank')&&(activeAccount(a)||a.id===selected)).map(a=>`<option value="${esc(a.id)}" ${selected===a.id?'selected':''}>${esc(a.owner)} · ${esc(a.label)}${!activeAccount(a)?' (archiviato)':''}</option>`).join('');}
-function accountFields(t){
- const selected=t.account_id||'',destination=t.counterparty_account_id||'';
- return `<div class="account-form-fields"><div class="field-row">
- ${wrapField('Conto da cui parte il movimento',`<select name="account_id">${accountOpts(selected)}</select>`,'I pagamenti con carta si addebitano sul conto personale, senza creare un secondo saldo.')}
- ${wrapField('Metodo di pagamento',`<select name="payment_method">${TYPE_METHOD.map(([v,label])=>`<option value="${v}" ${v===(t.payment_method||'other')?'selected':''}>${label}</option>`).join('')}</select>`)}
- </div>${wrapField('Conto di destinazione (solo per giroconto o prelievo)',`<select name="counterparty_account_id">${accountOpts(destination)}</select>`,'Lascia vuoto se il conto di arrivo non è censito. Per un prelievo scegli il portafoglio contanti.')}
- ${wrapField('Direzione sul conto (solo giroconto senza destinazione)',`<select name="account_direction"><option value="out" ${t.account_direction!=='in'?'selected':''}>Uscita dal conto</option><option value="in" ${t.account_direction==='in'?'selected':''}>Entrata nel conto</option></select>`)}
+const isAccountTransfer=kind=>kind==='transfer'||kind==='withdrawal';
+function movementAccountDraft(t){
+ const incoming=t.kind==='transfer'&&t.account_direction==='in';
+ return {kind:t.kind,account_id:(incoming?t.counterparty_account_id:t.account_id)||'',counterparty_account_id:(incoming?t.account_id:t.counterparty_account_id)||'',payment_method:t.payment_method||'other'};
+}
+function movementAccountOptions(selected,allowed,legacy=''){
+ return '<option value="">Da attribuire (non riconciliato)</option>'+state.accounts.filter(a=>((activeAccount(a)&&allowed(a))||a.id===legacy)).map(a=>`<option value="${esc(a.id)}" ${selected===a.id?'selected':''}>${esc(a.owner)} · ${esc(a.label)}${!activeAccount(a)?' (archiviato)':''}</option>`).join('');
+}
+function movementAccountContent(t,legacy=null){
+ const transfer=isAccountTransfer(t.kind),withdrawal=t.kind==='withdrawal';
+ const original=legacy?.kind===t.kind?movementAccountDraft(legacy):{};
+ const opts=(selected,allowed,old)=>movementAccountOptions(selected,allowed,old);
+ const source=opts(t.account_id,a=>!withdrawal||accountKind(a)!=='cash',original.account_id);
+ if(!transfer)return `<div class="field-row">
+ ${wrapField('Conto di riferimento',`<select name="account_id">${source}</select>`,'I pagamenti con carta si addebitano sul conto personale, senza creare un secondo saldo.')}
+ ${wrapField('Metodo di pagamento',`<select name="payment_method">${TYPE_METHOD.map(([v,label])=>`<option value="${v}" ${v===t.payment_method?'selected':''}>${label}</option>`).join('')}</select>`)}
  </div>`;
+ const destination=opts(t.counterparty_account_id,a=>!withdrawal||accountKind(a)==='cash',original.counterparty_account_id);
+ return `<div class="field-row">
+ ${wrapField('Conto di partenza',`<select name="account_id">${source}</select>`)}
+ ${wrapField('Conto di destinazione',`<select name="counterparty_account_id">${destination}</select>`)}
+ </div><p class="form-hint">${withdrawal?'Trasferimento dal conto al portafoglio contanti.':'Trasferimento di disponibilità tra due conti.'} Non genera entrate o spese.</p>`;
+}
+function accountFields(t,existing=null){
+ return `<div class="account-form-fields">${movementAccountContent(movementAccountDraft(t),existing)}</div>`;
+}
+function setupMovementAccountFields(form,existing=null){
+ const panel=form.querySelector('.account-form-fields'),type=form.elements.kind;
+ let kind=type.value,method=form.elements.payment_method?.value||'other';
+ const drafts=new Map();
+ const read=()=>({kind,account_id:form.elements.account_id.value,counterparty_account_id:form.elements.counterparty_account_id?.value||'',payment_method:form.elements.payment_method?.value||method});
+ const update=()=>{
+   const source=form.elements.account_id,dest=form.elements.counterparty_account_id;
+   if(!dest)return;
+   for(const option of dest.options)option.disabled=!!option.value&&option.value===source.value&&option.value!==dest.value;
+   for(const option of source.options)option.disabled=!!option.value&&option.value===dest.value&&option.value!==source.value;
+ };
+ type.addEventListener('change',()=>{
+   const current=read();drafts.set(kind,current);method=current.payment_method;kind=type.value;
+   const next=drafts.get(kind)||{kind,account_id:current.account_id,counterparty_account_id:'',payment_method:method};
+   panel.innerHTML=movementAccountContent(next,existing);update();
+ });
+ panel.addEventListener('change',update);update();
+}
+function movementAccountValues(kind,source,destination,method,existing=null){
+ if(!isAccountTransfer(kind))return {account_id:source,counterparty_account_id:'',account_direction:'out',payment_method:method||'other'};
+ if(source&&source===destination)throw new Error('Partenza e destinazione devono essere diverse');
+ // Preserve existing unresolved imports (including an incoming leg) and their original metadata.
+ const original=existing?.kind===kind?movementAccountDraft(existing):null;
+ if(original&&source===original.account_id&&destination===original.counterparty_account_id)
+   return {account_id:existing.account_id||'',counterparty_account_id:existing.counterparty_account_id||'',account_direction:existing.account_direction||'out',payment_method:existing.payment_method||'other'};
+ if(!source||!destination)throw new Error('Seleziona il conto di partenza e quello di destinazione');
+ if(kind==='withdrawal'&&(accountKind(accountById(source))==='cash'||accountKind(accountById(destination))!=='cash'))
+   throw new Error('Per il prelievo scegli un conto di partenza e un portafoglio contanti di destinazione');
+ return {account_id:source,counterparty_account_id:destination,account_direction:'out',payment_method:existing?.kind===kind?existing.payment_method||'other':'other'};
 }
 async function initAccounting(){
  let change=false;

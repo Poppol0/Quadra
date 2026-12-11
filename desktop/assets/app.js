@@ -756,7 +756,7 @@ function openModal(table,id=null,preset='other'){
   body=`${wrapField('Descrizione / esercente',formInput('merchant',t.merchant,'text','maxlength="140" required'))}
   <div class="field-row">${wrapField('Data',formInput('occurred_on',t.occurred_on,'date','required'))}${wrapField('Importo in euro',moneyInput('amount_eur',num(t.amount_cents)))}</div>
   <div class="field-row">${wrapField('Tipo',`<select name="kind">${KINDS.map(k=>`<option value="${k.id}" ${k.id===t.kind?'selected':''}>${k.label}</option>`).join('')}</select>`)}${wrapField('Pagato da',formSelect('owner',ownerOptions(t.owner),t.owner))}</div>
-  ${accountFields(t)}
+  ${accountFields(t,existing)}
   ${wrapField('Categoria',`<select name="category">${categoryOptions(t.category)}</select>`)}${wrapField('Nota breve',`<textarea name="description" rows="2" maxlength="300">${esc(t.description||'')}</textarea>`)}
   ${wrapField('Descrizione estesa / motivo della spesa',`<textarea name="details" rows="4" maxlength="4000" placeholder="Esempio: regalo per il compleanno, spesa mista, dettaglio della cena...">${esc(t.details||'')}</textarea>`)}
   ${wrapField('Affidabilita',formSelect('confidence',['verificato','stimato','provvisorio','da verificare'],t.confidence))}
@@ -796,6 +796,7 @@ function openModal(table,id=null,preset='other'){
  document.body.append(modal);
  const attachmentsEditor=table==='transactions'?setupAttachmentEditor(modal,id):null;
  const form=$('#record-form',modal);
+ if(table==='transactions')setupMovementAccountFields(form,existing);
  if(table==='recurring'){
   const frequency=form.elements.frequency, custom=form.querySelector('[data-custom-period]');
   const update=()=>{custom.hidden=frequency.value!=='custom';form.elements.interval_months.disabled=custom.hidden;
@@ -816,9 +817,7 @@ function openModal(table,id=null,preset='other'){
   let item;
   try{
    if(table==='transactions'){
-     item={occurred_on:val('occurred_on'),merchant:val('merchant'),amount_cents:cents('amount_eur'),kind:val('kind'),owner:val('owner'),category:val('category'),description:val('description'),details:val('details'),confidence:val('confidence'),account_id:val('account_id')||'',counterparty_account_id:val('counterparty_account_id')||'',account_direction:val('account_direction')||'out',payment_method:val('payment_method')||'other'};
-     if(item.account_id&&item.counterparty_account_id===item.account_id)throw new Error('Origine e destinazione devono essere diverse');
-     if(!['transfer','withdrawal'].includes(item.kind))item.counterparty_account_id='';
+     item={occurred_on:val('occurred_on'),merchant:val('merchant'),amount_cents:cents('amount_eur'),kind:val('kind'),owner:val('owner'),category:val('category'),description:val('description'),details:val('details'),confidence:val('confidence'),...movementAccountValues(val('kind'),val('account_id')||'',val('counterparty_account_id')||'',val('payment_method'),existing)};
      if(item.amount_cents<=0)throw new Error('Inserisci un importo positivo');
    }
    if(table==='recurring'){
