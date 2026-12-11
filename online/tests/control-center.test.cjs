@@ -50,3 +50,24 @@ test('reconciliation takes checkpoint before writing and rolls back state on fai
  await ctx.controlCommit(rows=>[ctx.controlMergedTransfer(rows[0],rows[1])]);
  assert.equal(state.transactions,original);assert.deepEqual(trace,['backup','save']);
 });
+test('confirmed legitimate duplicates disappear after reload without editing any accounting fields',()=>{
+ const first=tx('one','expense','bank1'),second=tx('two','expense','bank1'),before=[first,second];
+ const saved=ctx.controlAcknowledgeDuplicate(before,'one','two');
+ const reloaded=JSON.parse(JSON.stringify(saved));
+ assert.equal(ctx.controlDuplicatePairs(reloaded).length,0);
+ assert.equal(JSON.stringify(before),JSON.stringify([first,second]));
+ const {duplicate_reviews,...rest}=reloaded[1];assert.deepEqual(rest,second);
+ assert.ok(duplicate_reviews.length);
+ assert.equal(ctx.ledgerEffects(reloaded[0],'bank1')+ctx.ledgerEffects(reloaded[1],'bank1'),-10000);
+ assert.equal(ctx.controlDuplicatePairs([...reloaded,tx('three','expense','bank1')]).length,2);
+ assert.equal(ctx.controlDuplicatePairs([reloaded[0],{...reloaded[1],owner:'Stefania'}]).length,1);
+ assert.equal(ctx.controlDuplicatePairs([...reloaded].reverse()).length,0);
+});
+test('duplicate row exposes only confirm and correct actions and shows the comparison',()=>{
+ Object.assign(ctx,{state:{accounts:[]},esc:x=>String(x),fmt:x=>String(x),formatDate:x=>x,categoryLabel:()=>''});
+ const html=ctx.controlItem('duplicates',{first:tx('one','expense','bank1'),second:tx('two','expense','bank1')});
+ assert.match(html,/data-control-duplicate="one\|two">Conferma/);
+ assert.match(html,/data-edit-tx="two">Correggi/);
+ assert.doesNotMatch(html,/>Primo<|>Secondo</);
+ assert.match(html,/Da confrontare con:/);
+});

@@ -450,3 +450,6 @@ body.midnight .settings-block h3::before{background:#FF7A1A}
 
 /* Quadra 1.1 · centro di controllo */
 .control-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--border)}.control-row>div:first-child{min-width:0;flex:1}.control-row strong,.control-row small{display:block;overflow-wrap:anywhere}.control-row small{color:var(--muted);font-size:11px;margin-top:4px;line-height:1.5}.control-row .btn{flex-shrink:0}.control-actions{display:flex;flex-wrap:wrap;gap:6px}.control-services{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.control-service{border:1px solid var(--border);border-radius:12px;padding:12px;min-width:0}.control-service p{font-size:12px;line-height:1.5;overflow-wrap:anywhere;margin-top:6px}@media(max-width:610px){.control-services{grid-template-columns:1fr}.control-row{flex-wrap:wrap}}
+
+/* Descrizioni delle segnalazioni: peso normale, titoli delle schede invariati. */
+.control-row strong{font-weight:400}

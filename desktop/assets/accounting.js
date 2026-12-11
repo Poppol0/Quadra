@@ -598,13 +598,28 @@ function controlTransferPairs(rows){
  for(const g of groups.values())if(g.out.length===1&&g.in.length===1&&g.out[0].account_id!==g.in[0].account_id)result.push({out:g.out[0],in:g.in[0]});
  return result;
 }
+// A review is tied to both records and their duplicate-relevant values, not just an ID.
+const controlDuplicateKey=t=>JSON.stringify([t.account_id,t.occurred_on,t.kind,t.account_direction||'out',t.amount_cents,normMerchant(t.merchant)]);
+const controlDuplicateSignature=t=>JSON.stringify([controlDuplicateKey(t),t.counterparty_account_id||'',t.owner||'']);
+function controlDuplicateReviewed(a,b){
+ const matches=(target,other)=>Array.isArray(target.duplicate_reviews)&&target.duplicate_reviews.some(r=>r?.peer===other.id&&r.self===controlDuplicateSignature(target)&&r.other===controlDuplicateSignature(other));
+ return matches(a,b)||matches(b,a);
+}
 function controlDuplicatePairs(rows){
  const seen=new Map(),res=[];
  for(const t of rows){
   if(!t.account_id||!normMerchant(t.merchant))continue;
-  const k=JSON.stringify([t.account_id,t.occurred_on,t.kind,t.account_direction||'out',t.amount_cents,normMerchant(t.merchant)]);
-  if(seen.has(k))res.push({first:seen.get(k),second:t});else seen.set(k,t);
+  const k=controlDuplicateKey(t),group=seen.get(k)||[];
+  for(const first of group)if(!controlDuplicateReviewed(first,t))res.push({first,second:t});
+  group.push(t);seen.set(k,group);
  }return res;
+}
+function controlAcknowledgeDuplicate(rows,a,b){
+ const pair=controlDuplicatePairs(rows).find(p=>p.first.id===a&&p.second.id===b);
+ if(!pair)throw new Error('Segnalazione non più disponibile. Aggiorna il centro di controllo.');
+ const {first,second}=pair;
+ const review={peer:first.id,self:controlDuplicateSignature(second),other:controlDuplicateSignature(first)};
+ return rows.map(t=>t.id===second.id?{...t,duplicate_reviews:[...(Array.isArray(t.duplicate_reviews)?t.duplicate_reviews.filter(r=>r?.peer!==first.id):[]),review]}:t);
 }
 function controlMergedTransfer(out,incoming){
  if(controlLeg(out)!=='out'||controlLeg(incoming)!=='in'||out.account_id===incoming.account_id||out.amount_cents!==incoming.amount_cents||out.occurred_on!==incoming.occurred_on)throw new Error('I due movimenti non sono più compatibili.');
@@ -655,7 +670,7 @@ function controlItem(key,x){
  const button=(label,attr,value)=>`<button class="btn ghost sm" ${attr}="${esc(value)}">${label}</button>`;
  if(key==='transfers')return `<div><strong>${esc(accountName(x.out.account_id))} → ${esc(accountName(x.in.account_id))} · ${fmt(x.out.amount_cents)}</strong><small>${controlTxLine(x.out)} / ${controlTxLine(x.in)}</small></div>${button('Riconcilia','data-control-transfer',x.out.id+'|'+x.in.id)}`;
  if(key==='payments')return `<div><strong>${esc(x.slot.title)} · ${formatDate(x.slot.date)}</strong><small>${controlTxLine(x.tx)}</small></div>${button('Associa','data-control-payment',controlSlotKey(x.slot)+'|'+x.tx.id)}`;
- if(key==='duplicates')return `<div><strong>${controlTxLine(x.second)}</strong><small>Possibile doppione: verifica entrambi, nessuna eliminazione automatica.</small></div><div class="control-actions">${button('Primo','data-edit-tx',x.first.id)}${button('Secondo','data-edit-tx',x.second.id)}</div>`;
+ if(key==='duplicates')return `<div><strong>${controlTxLine(x.second)}</strong><small>Da confrontare con: ${controlTxLine(x.first)}. Conferma se sono due movimenti distinti.</small></div><div class="control-actions">${button('Conferma','data-control-duplicate',x.first.id+'|'+x.second.id)}${button('Correggi','data-edit-tx',x.second.id)}</div>`;
  if(key==='overdue')return `<div><strong>${esc(x.title)} · ${fmt(x.amount_cents)}</strong><small>${formatDate(x.date)} · ${esc(x.owner)}</small></div>${button('Conferma','data-confirm-slot',controlSlotKey(x))}`;
  if(key==='unknownDates')return `<strong>${esc(x.title)} · ${esc(x.owner)}</strong>${button('Verifica','data-edit-rec',x.id)}`;
  if(key==='statements')return `<div><strong>${esc(accountName(x.account_id))} · ${fmt(reconciliation(x).diff)}</strong><small>${formatDate(x.period_start)} – ${formatDate(x.period_end)}</small></div>${button('Apri estratto','data-stmt-edit',x.id)}`;
@@ -671,13 +686,13 @@ function renderControl(){
  <div class="grid two-col section-spacer">${Object.entries(controlLabels).map(([key,label])=>{const rows=data[key],limit=controlExpanded.has(key)?rows.length:8;return `<article class="card"><div class="card-top"><div><h2>${label}</h2><p class="subheading">${rows.length?'Da verificare':'Nessuna segnalazione'}</p></div><span class="badge ${rows.length?'warn':'soft'}">${rows.length}</span></div>${rows.slice(0,limit).map(x=>`<div class="control-row">${controlItem(key,x)}</div>`).join('')}${rows.length>8?`<button class="btn ghost sm" data-control-expand="${key}">${controlExpanded.has(key)?'Mostra meno':'Mostra tutti ('+rows.length+')'}</button>`:''}</article>`;}).join('')}</div>
  <p class="form-hint section-spacer">Le proposte di abbinamento non sono certezze. Per i giroconti vengono proposti solo abbinamenti univoci dello stesso giorno, importo e segno opposto su conti distinti, con indicazione di giroconto. Documenti, pagamenti già associati e coppie ambigue restano da verificare manualmente. Le scadenze arretrate considerate coprono gli ultimi 12 mesi.</p>`;
 }
-async function controlCommit(transform){
+async function controlCommit(transform,successMessage='Riconciliazione salvata. Copia di sicurezza conservata.'){
  if(controlBusy)return;controlBusy=true;
  let previous=null;
  try{
   await fetchJSON('/api/pre-import-backup',{method:'POST'});
   previous=state.transactions;state.transactions=transform(previous);
-  await persistLocal();render();toast('Riconciliazione salvata. Copia di sicurezza conservata.');
+  await persistLocal();render();toast(successMessage);
  }catch(e){if(previous)state.transactions=previous;render();toast(e.message||'Riconciliazione non riuscita',true);}
  finally{controlBusy=false;}
 }
@@ -694,4 +709,9 @@ async function controlAssociatePayment(raw){
  if(!confirm('Associare il movimento esistente a '+match.slot.title+'? Non verrà creato un nuovo pagamento.'))return;
  const initial=JSON.stringify(match);
  await controlCommit(rows=>{const m=controlData().payments.find(p=>controlSlotKey(p.slot)===[kind,id,slot].join('|')&&p.tx.id===txid);if(!m||JSON.stringify(m)!==initial)throw new Error('La proposta è cambiata: verifica di nuovo.');return rows.map(t=>t.id===txid?{...t,payment_ref_kind:kind,payment_ref_id:id,payment_slot:slot}:t);});
+}
+
+async function controlConfirmDuplicate(raw){
+ const [a,b]=raw.split('|');
+ await controlCommit(rows=>controlAcknowledgeDuplicate(rows,a,b),'Movimenti confermati come distinti. Nessun movimento o saldo modificato.');
 }
