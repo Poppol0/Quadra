@@ -1,9 +1,25 @@
+// Ask the actual waiting/active worker, not a network URL which might serve a newer release.
+export function readWorkerRelease(worker,{timeoutMs=2500,createChannel=()=>new MessageChannel()}={}){
+  return new Promise(resolve=>{
+    if(!worker){resolve(null);return;}
+    let channel,timeout,done=false;
+    const finish=value=>{if(done)return;done=true;clearTimeout(timeout);channel?.port1?.close();resolve(value);};
+    try{
+      channel=createChannel();timeout=setTimeout(()=>finish(null),timeoutMs);
+      channel.port1.onmessage=e=>{
+        const v=e.data;
+        finish(v&&typeof v.version==='string'&&typeof v.build==='string'&&Array.isArray(v.changes)&&v.changes.length>0&&v.changes.length<=5&&v.changes.every(x=>typeof x==='string'&&x.length<=240)?v:null);
+      };
+      worker.postMessage({type:'QUADRA_RELEASE_NOTES'},[channel.port2]);
+    }catch{finish(null);}
+  });
+}
 // Explicit update only. Never reload another tab or clear user storage.
 export function installPwaUpdates({workerUrl,scope,root,canApply=()=>true,onUnlock=()=>{},reload=()=>location.reload(),intervalMs=60000}){
   if(!('serviceWorker' in navigator))return null;
   const sw=navigator.serviceWorker;
   let registration=null,controller=sw.controller,needsReload=false,applying=false,error='',timeout=null,lastCheck=0,checking=false;
-  let popup=null,announced=null,dismissed=false;
+  let popup=null,announced=null,dismissed=false,notesWorker=null,notes=null,notesLoading=false;
   function available(){return needsReload||!!registration?.waiting;}
   function dismiss(){
     if(applying)return;
@@ -16,11 +32,34 @@ export function installPwaUpdates({workerUrl,scope,root,canApply=()=>true,onUnlo
     popup.className='quadra-update-popup';
     popup.setAttribute('data-quadra-update-popup','');
     popup.setAttribute('aria-labelledby','quadra-update-title');
-    popup.innerHTML='<div class="quadra-update-copy"><h2 id="quadra-update-title">È disponibile una nuova versione di Quadra</h2><p>Premi Aggiorna ora per installarla. I tuoi dati saranno conservati.</p><p data-quadra-update-status role="status" aria-live="polite"></p></div><div class="quadra-update-actions"><button type="button" class="btn" data-quadra-update-later>Più tardi</button><button type="button" class="btn primary" data-quadra-update-button>Aggiorna ora</button></div>';
+    popup.innerHTML='<div class="quadra-update-copy"><h2 id="quadra-update-title">È disponibile una nuova versione di Quadra</h2><p>Premi Aggiorna ora per installarla. I tuoi dati saranno conservati.</p><section class="quadra-release-notes" aria-label="Novità dell’aggiornamento"><strong data-release-heading>Novità della versione</strong><p data-release-message></p><ul data-release-changes hidden></ul></section><p data-quadra-update-status role="status" aria-live="polite"></p></div><div class="quadra-update-actions"><button type="button" class="btn" data-quadra-update-later>Più tardi</button><button type="button" class="btn primary" data-quadra-update-button>Aggiorna ora</button></div>';
     popup.querySelector('[data-quadra-update-button]').addEventListener('click',apply);
     popup.querySelector('[data-quadra-update-later]').addEventListener('click',dismiss);
     popup.addEventListener('cancel',e=>{e.preventDefault();dismiss();});
     document.body.append(popup);return popup;
+  }
+  function renderNotes(container){
+    const heading=container.querySelector('[data-release-heading]'),message=container.querySelector('[data-release-message]'),list=container.querySelector('[data-release-changes]');
+    if(!heading)return;
+    const title=notes?'Novità di Quadra '+notes.version:'Novità della versione';
+    const copy=notesLoading?'Caricamento delle note…':notes?'':'Note di rilascio non disponibili per questo aggiornamento.';
+    if(heading.textContent!==title)heading.textContent=title;
+    if(message.textContent!==copy)message.textContent=copy;
+    if(message.hidden!==!copy)message.hidden=!copy;
+    const changes=notes?.changes||[],key=JSON.stringify(changes);
+    if(list.dataset.notesKey!==key){
+      const items=changes.map(change=>{const li=document.createElement('li');li.textContent=change;return li;});
+      list.replaceChildren(...items);list.dataset.notesKey=key;
+    }
+    if(list.hidden!==!changes.length)list.hidden=!changes.length;
+  }
+  function loadNotes(worker){
+    if(worker===notesWorker)return;
+    notesWorker=worker;notes=null;notesLoading=!!worker;
+    if(worker)void readWorkerRelease(worker).then(result=>{
+      if(notesWorker!==worker)return;
+      notes=result;notesLoading=false;render();
+    });
   }
   function updateControls(container){
     const button=container.querySelector('[data-quadra-update-button]'),status=container.querySelector('[data-quadra-update-status]');
@@ -43,11 +82,11 @@ export function installPwaUpdates({workerUrl,scope,root,canApply=()=>true,onUnlo
       updateControls(slot);
     }
     if(!visible){
-      announced=null;dismissed=false;if(popup?.open){if(typeof popup.close==='function')popup.close();else popup.removeAttribute('open');}return;
+      announced=null;dismissed=false;loadNotes(null);if(popup?.open){if(typeof popup.close==='function')popup.close();else popup.removeAttribute('open');}return;
     }
     const candidate=registration?.waiting||controller;
     if(candidate&&candidate!==announced){announced=candidate;dismissed=false;}
-    const dialog=ensurePopup();updateControls(dialog);
+    loadNotes(candidate);const dialog=ensurePopup();updateControls(dialog);renderNotes(dialog);
     if(!dismissed&&!dialog.open){
       try{if(typeof dialog.showModal==='function')dialog.showModal();else dialog.setAttribute('open','');}
       catch(_){dialog.setAttribute('open','');}

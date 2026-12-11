@@ -72,12 +72,17 @@ export function adaptAccountAssets({html,runtime,app,notifications,manifest},con
   }
   return {html,runtime,app,notifications,manifest:JSON.stringify(manifest,null,2),scripts};
 }
-export function makeWorker(shell,version,prefix=''){
+export function releaseNotes(value){
+  if(!value||typeof value.version!=='string'||!/^\d+\.\d+(?:\.\d+)?(?:[-.][a-z0-9]+)?$/i.test(value.version)||typeof value.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value.date)||!Array.isArray(value.changes)||value.changes.length<1||value.changes.length>5||value.changes.some(x=>typeof x!=='string'||!x.trim()||x.length>240))throw Error('Note di rilascio mancanti o non valide: aggiorna drive-web/release-notes.json.');
+  return {version:value.version,date:value.date,changes:value.changes.map(x=>x.trim())};
+}
+export function makeWorker(shell,version,prefix='',notes=null){
   if(prefix!==''&&prefix!=='/beta')throw Error('Scope non valido');
   const family=prefix?'quadra-beta-shell-':'quadra-account-shell-';
-  return "const CACHE="+JSON.stringify(family+version)+"; const SHELL="+JSON.stringify(shell)+"; const PREFIX="+JSON.stringify(prefix)+";\n"+
+  const info=notes?{...releaseNotes(notes),build:version}:null;
+  return "const CACHE="+JSON.stringify(family+version)+"; const SHELL="+JSON.stringify(shell)+"; const PREFIX="+JSON.stringify(prefix)+"; const RELEASE="+JSON.stringify(info)+";\n"+
     "self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(p=>new Request(p,{cache:'reload'}))))));\n"+
-    "self.addEventListener('message',e=>{if(e.data?.type==='QUADRA_ACTIVATE_UPDATE'&&e.source?.url){const u=new URL(e.source.url);if(u.origin===location.origin&&u.pathname.startsWith(PREFIX+'/'))e.waitUntil(self.skipWaiting());}});\n"+
+    "self.addEventListener('message',e=>{if(!e.source?.url)return;const u=new URL(e.source.url);if(u.origin!==location.origin||!u.pathname.startsWith(PREFIX+'/'))return;if(e.data?.type==='QUADRA_RELEASE_NOTES'){e.ports?.[0]?.postMessage(RELEASE);return;}if(e.data?.type==='QUADRA_ACTIVATE_UPDATE')e.waitUntil(self.skipWaiting());});\n"+
     "self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("+JSON.stringify(family)+")&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));\n"+
     "self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin||!u.pathname.startsWith(PREFIX+'/'))return;const p=u.pathname===PREFIX+'/'?PREFIX+'/index.html':u.pathname;if(!SHELL.includes(p)||(e.request.mode==='navigate'&&p!==PREFIX+'/index.html'))return;e.respondWith(caches.open(CACHE).then(async c=>(await c.match(p))||fetch(e.request)));});\n";
 }

@@ -121,3 +121,5 @@ button[aria-busy="true"]::before{content:"";display:inline-block;flex:none;width
 [data-cloud-files-history-status]:empty{display:none}
 .cloud-history-row{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid var(--border2);overflow-wrap:anywhere}
 .cloud-history-row p{margin:0;font-size:12px;line-height:1.55}
+
+.quadra-release-notes{margin:10px 0;padding:13px 15px;border:1px solid var(--border);border-radius:12px;background:var(--panel2)}.quadra-release-notes strong{display:block;color:var(--text);margin-bottom:7px}.quadra-release-notes ul{margin:0;padding-left:19px;color:var(--sub);font-size:13px;line-height:1.55}.quadra-release-notes li+li{margin-top:5px}.quadra-release-notes [hidden]{display:none!important}

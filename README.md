@@ -71,3 +71,7 @@ e richiede un riavvio quando si cambia la cartella dei dati. Il backup ZIP puo
 essere salvato direttamente nella cartella scelta, oppure scaricato.
 La funzione di selezione grafica delle cartelle e disponibile nella versione
 Desktop Windows. Nessun dato personale viene incluso nei sorgenti o nell'installer.
+
+### Note di rilascio web/PWA
+
+Prima di ogni pubblicazione aggiornare `drive-web/release-notes.json` con il numero della nuova versione, la data e 1–5 brevi descrizioni in italiano delle modifiche effettive. La build valida le note e le incorpora nel service worker della versione in attesa, affinché il popup mostri le novità corrette anche quando una scheda è ancora sulla versione precedente. Non riutilizzare le note di una release precedente.

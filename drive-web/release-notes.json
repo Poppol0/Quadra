@@ -1,0 +1,8 @@
+{
+  "version": "1.1.1",
+  "date": "2026-12-11",
+  "changes": [
+    "Il popup di aggiornamento mostra le novità e le correzioni della versione in arrivo.",
+    "Le note sono associate alla versione in attesa di installazione, anche quando si usa Quadra su più dispositivi."
+  ]
+}
