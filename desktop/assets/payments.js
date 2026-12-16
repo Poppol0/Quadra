@@ -29,7 +29,7 @@ function paymentSlots(from,to){
     for(const date of getCalendarOccurrences(r,from,to)){
       if(date<start)continue;
       const slot=recurrenceSlot(r,date);
-      res.push({kind:'recurring',id:r.id,slot,date,movement_kind:recurrenceMovementKind(r),amount_type:r.amount_type,title:r.title,owner:r.owner,category:r.category,amount_cents:r.amount_cents,account_id:r.account_id||'',note:r.note||''});
+      res.push({kind:'recurring',id:r.id,slot,date,movement_kind:recurrenceMovementKind(r),counterparty_account_id:r.counterparty_account_id||'',amount_type:r.amount_type,title:r.title,owner:r.owner,category:r.category,amount_cents:r.amount_cents,account_id:r.account_id||'',note:r.note||''});
     }
   }
   return res.sort((a,b)=>a.date.localeCompare(b.date)||a.title.localeCompare(b.title));
@@ -88,7 +88,7 @@ function renderPaymentPlanCard(p){
 }
 function renderPaymentSlotList(slots,emptyMessage){
   if(!slots.length)return `<div class="empty">${esc(emptyMessage)}</div>`;
-  return `<div class="payment-slot-list">${slots.map(s=>`<div class="payment-slot"><span class="payment-slot-date">${formatDate(s.date)}</span><div class="payment-slot-main"><strong>${esc(s.title)}</strong><span>${esc(s.owner)}${s.number?` · rata ${s.number} di ${s.total}`:''} · ${esc(categoryLabel(s.category))}</span></div><strong>${fmt(s.amount_cents)}</strong><button class="btn ghost sm" data-confirm-slot="${s.kind}|${esc(s.id)}|${esc(s.slot)}">Conferma</button></div>`).join('')}</div>`;
+  return `<div class="payment-slot-list">${slots.map(s=>`<div class="payment-slot"><span class="payment-slot-date">${formatDate(s.date)}</span><div class="payment-slot-main"><strong>${esc(s.title)}</strong><span>${esc(s.owner)}${s.number?` · rata ${s.number} di ${s.total}`:''} · ${esc(categoryLabel(s.category))}</span></div><strong class="${s.movement_kind==='income'?'positive':''}">${s.movement_kind==='income'?'+ ':''}${fmt(s.amount_cents)}</strong><button class="btn ghost sm" data-confirm-slot="${s.kind}|${esc(s.id)}|${esc(s.slot)}">Conferma</button></div>`).join('')}</div>`;
 }
 function renderPaymentPlaceholders(){
   if(ui.attachmentsOnly)return '';
@@ -97,8 +97,8 @@ function renderPaymentPlaceholders(){
   const q=ui.filter.trim().toLowerCase();if(q)pending=pending.filter(s=>[s.title,s.owner,categoryLabel(s.category,true)].join(' ').toLowerCase().includes(q));
   if(!pending.length)return '';
   const limit=25;
-  return `<div class="pending-box"><div class="pending-heading"><div><h3>${icon('clock',18)} Movimenti previsti <span class="badge warn">${pending.length} da confermare</span></h3><p>Non sono spese contabilizzate. Conferma l'addebito o collegalo a un movimento già importato.</p></div><button class="btn ghost sm" data-nav="recurring">Scadenze e rate</button></div>
-  <div class="pending-rows">${pending.slice(0,limit).map(s=>`<div class="pending-row"><div class="pending-row-date">${formatDate(s.date)}</div><div class="pending-row-body"><strong>${esc(s.title)}</strong><span>${esc(s.owner)}${s.number?' · rata '+s.number+'/'+s.total:''} · Da confermare</span></div><strong>${fmt(s.amount_cents)}</strong><button class="btn primary sm" data-confirm-slot="${s.kind}|${esc(s.id)}|${esc(s.slot)}">Conferma</button></div>`).join('')}</div>${pending.length>limit?`<div class="card-foot">Altre ${pending.length-limit} scadenze. Apri Scadenze e rate per consultarle.</div>`:''}</div>`;
+  return `<div class="pending-box"><div class="pending-heading"><div><h3>${icon('clock',18)} Movimenti previsti <span class="badge warn">${pending.length} da confermare</span></h3><p>Non sono ancora contabilizzati. Conferma l’entrata o l’uscita, oppure collegala a un movimento già importato.</p></div><button class="btn ghost sm" data-nav="recurring">Scadenze e rate</button></div>
+  <div class="pending-rows">${pending.slice(0,limit).map(s=>`<div class="pending-row"><div class="pending-row-date">${formatDate(s.date)}</div><div class="pending-row-body"><strong>${esc(s.title)}</strong><span>${esc(s.owner)}${s.number?' · rata '+s.number+'/'+s.total:''} · Da confermare</span></div><strong class="${s.movement_kind==='income'?'positive':''}">${s.movement_kind==='income'?'+ ':''}${fmt(s.amount_cents)}</strong><button class="btn primary sm" data-confirm-slot="${s.kind}|${esc(s.id)}|${esc(s.slot)}">Conferma</button></div>`).join('')}</div>${pending.length>limit?`<div class="card-foot">Altre ${pending.length-limit} scadenze. Apri Scadenze e rate per consultarle.</div>`:''}</div>`;
 }
 function openInstallmentModal(id=null){
   const p=(state.payment_plans||[]).find(x=>x.id===id)||{id:'',title:'',owner:familyMembers()[0]?.name||'Famiglia',category:defaultCategory('Finanziamento'),amount_cents:0,installment_count:3,paid_before:0,first_due_on:today,interval_months:1,account_id:'',note:'',active:1};
@@ -169,14 +169,14 @@ function openPaymentConfirmation(raw){
   if(paymentLinkedTx(s)){toast('La rata risulta già confermata',true);render();return;}
   const movementKind=s.movement_kind||'expense';
   const matched=state.transactions.filter(t=>t.kind===movementKind&&!t.payment_ref_id&&(t.owner===s.owner||s.owner==='Famiglia')&&(s.amount_type==='variable'||Math.abs(t.amount_cents-s.amount_cents)<=100)&&Math.abs(Date.parse(t.occurred_on+'T12:00:00Z')-Date.parse(s.date+'T12:00:00Z'))<=20*86400000).slice(0,15);
-  const accounts=(state.accounts||[]).filter(a=>a.type==='bank'&&(a.owner===s.owner||s.owner==='Famiglia')&&(a.active!==false));
+  const accounts=(state.accounts||[]).filter(a=>(a.active!==false||a.id===s.account_id));
   const modal=document.createElement('div');modal.className='modal-backdrop';
-  modal.innerHTML=`<div class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>Conferma pagamento</h2><button class="icon-btn" type="button" data-close>${icon('x',18)}</button></div><div class="payment-confirm-summary"><strong>${esc(s.title)}</strong><span>${formatDate(s.date)} · ${fmt(s.amount_cents)} ${s.number?' · rata '+s.number+'/'+s.total:''}</span></div>
-  <form id="confirm-payment-form">${wrapField('Come registrare il pagamento?',`<select name="link_mode" id="payment-link-mode"><option value="new">Crea un nuovo movimento effettivo</option>${matched.map(t=>`<option value="${esc(t.id)}">Collega già presente: ${formatDate(t.occurred_on)} · ${esc(t.merchant)} · ${fmt(t.amount_cents)}</option>`).join('')}</select>`)}
+  modal.innerHTML=`<div class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>${movementKind==='income'?'Conferma entrata':'Conferma pagamento'}</h2><button class="icon-btn" type="button" data-close>${icon('x',18)}</button></div><div class="payment-confirm-summary"><strong>${esc(s.title)}</strong><span>${formatDate(s.date)} · ${fmt(s.amount_cents)} ${s.number?' · rata '+s.number+'/'+s.total:''}</span></div>
+  <form id="confirm-payment-form">${wrapField('Come registrare il movimento?',`<select name="link_mode" id="payment-link-mode"><option value="new">Crea un nuovo movimento effettivo</option>${matched.map(t=>`<option value="${esc(t.id)}">Collega già presente: ${formatDate(t.occurred_on)} · ${esc(t.merchant)} · ${fmt(t.amount_cents)}</option>`).join('')}</select>`)}
   ${wrapField('Data effettiva',formInput('occurred_on',s.date,'date','required'))}
   ${wrapField('Importo effettivo (€)',moneyInput('amount_eur',num(s.amount_cents)))}
   ${wrapField('Conto utilizzato',`<select name="account_id"><option value="">Da attribuire</option>${accounts.map(a=>`<option value="${esc(a.id)}" ${s.account_id===a.id?'selected':''}>${esc(a.owner)} · ${esc(a.label)}</option>`).join('')}</select>`)}
-  ${movementKind==='transfer'?wrapField('Conto di destinazione',`<select name="counterparty_account_id">${accountOpts('')}</select>`,'Seleziona il conto di arrivo se censito.'):''}
+  ${movementKind==='transfer'?wrapField('Conto di destinazione',`<select name="counterparty_account_id">${accountOpts(s.counterparty_account_id||'')}</select>`,'Seleziona il conto di arrivo se censito.'):''}
   <p class="form-hint">Selezionando un movimento esistente non verranno creati ulteriori addebiti. I campi di data, importo e conto sopra si applicano solo a un nuovo movimento.</p>
   <div class="modal-footer"><span></span><div class="right"><button class="btn ghost" type="button" data-close>Annulla</button><button class="btn primary" type="submit">Conferma</button></div></div></form></div>`;
   document.body.append(modal);
@@ -195,10 +195,10 @@ function openPaymentConfirmation(raw){
         const destination=String(fd.get('counterparty_account_id')||''),source=String(fd.get('account_id')||'');
         if(destination&&destination===source)throw new Error('Origine e destinazione devono essere diverse');
         if(movementKind==='transfer'&&!source)throw new Error('Seleziona il conto di origine del trasferimento');
-        const tx={id:uniqueId(),occurred_on:date,amount_cents:amount,kind:movementKind,counterparty_account_id:destination,account_direction:'out',owner:s.owner,category:s.category,merchant:s.title,description:s.number?`Pagamento rata ${s.number}/${s.total}`:'Ricorrenza confermata',details:`Scadenza prevista ${formatDate(s.date)}. ${s.note||''}`.trim(),confidence:'verificato',account_id:String(fd.get('account_id')||''),payment_method:'other',source_key:`nido-plan-${s.kind}-${s.id}-${s.slot}`,...link};
+        const tx={id:uniqueId(),occurred_on:date,amount_cents:amount,kind:movementKind,counterparty_account_id:destination,account_direction:movementKind==='income'?'in':'out',owner:s.owner,category:s.category,merchant:s.title,description:s.number?`Pagamento rata ${s.number}/${s.total}`:'Ricorrenza confermata',details:`Scadenza prevista ${formatDate(s.date)}. ${s.note||''}`.trim(),confidence:'verificato',account_id:String(fd.get('account_id')||''),payment_method:'other',source_key:`nido-plan-${s.kind}-${s.id}-${s.slot}`,...link};
         await saveRecord('transactions',tx);
       }
-      closeModal(modal);render();toast('Pagamento confermato e associato. Nessun doppio conteggio.');
+      closeModal(modal);render();toast('Movimento confermato e associato. Nessun doppio conteggio.');
     }catch(err){toast('Conferma: '+err.message,true);}
   });
 }

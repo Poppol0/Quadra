@@ -15,9 +15,9 @@ function context(){
   return c;
 }
 function evaluate(c,expr){return JSON.parse(vm.runInContext('JSON.stringify('+expr+')',c));}
-test('all eleven types, legacy aliases and unchanged original record',()=>{
+test('all twelve types, legacy aliases and unchanged original record',()=>{
  const c=context();
- assert.equal(evaluate(c,'Object.keys(SCHEDULE_TYPES)').length,11);
+ assert.equal(evaluate(c,'Object.keys(SCHEDULE_TYPES)').length,12);
  assert.equal(evaluate(c,"scheduleType({schedule_type:'dilazione di pagamento'})"),'installment');
  assert.equal(evaluate(c,"scheduleType({schedule_type:'financing',title:'Mutuo'})"),'financing');
  assert.equal(evaluate(c,"scheduleType({title:'Mutuo'})"),'mortgage');
@@ -52,7 +52,8 @@ test('archive validation accepts old and new recurrence fields without mutation'
  const archive=JSON.parse(fs.readFileSync(path.join(root,'desktop/assets/templates/archivio_iniziale.json'),'utf8'));
  archive.recurring=[
   {id:'old',title:'Vecchio',amount_cents:1000,frequency:'monthly',schedule_type:'dilazione'},
-  {id:'new',title:'Nuovo',amount_cents:2000,frequency:'custom',interval_months:4,schedule_type:'utility',amount_type:'variable'}
+  {id:'new',title:'Nuovo',amount_cents:2000,frequency:'custom',interval_months:4,schedule_type:'utility',amount_type:'variable'},
+  {id:'income',title:'Stipendio',amount_cents:200000,frequency:'monthly',schedule_type:'income',income_type:'salary',account_id:'',due_day:27}
  ];
  c.archive=archive;
  assert.deepEqual(evaluate(c,'QuadraData.validate(archive).recurring'),archive.recurring);
@@ -72,7 +73,7 @@ test('recurrence editor exposes types, custom cadence and estimated amount and s
  saveRecord=async(table,item,id)=>{window.saved={table,item,id};};render=()=>{};closeModal=()=>{};toast=(message,error)=>{window.lastToast={message,error};};
  openModal('recurring','legacy');`,c);
  const form=dom.window.document.getElementById('record-form');
- assert.equal(form.elements.schedule_type.options.length,11);
+ assert.equal(form.elements.schedule_type.options.length,12);
  assert.equal(form.elements.frequency.options.length,7);
  form.elements.schedule_type.value='utility';
  form.elements.amount_type.value='Variabile';

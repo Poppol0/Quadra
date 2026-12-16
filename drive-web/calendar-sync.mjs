@@ -18,7 +18,8 @@ export function projectEvents(state,settings,today,{occurrences,slot,planDates,r
     if(linked.has(JSON.stringify([kind,r.id,String(index)]))){diagnostics.alreadyPaid++;return;}
     const key=JSON.stringify([kind,r.id,String(index)]);
     const description=settings.amounts&&Number.isFinite(Number(r.amount_cents))&&r.amount_cents!=null?'Importo previsto: '+new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'}).format(Number(r.amount_cents)/100):'';
-    out.push({key,summary:String(r.title)+(number?' · Rata '+number+'/'+r.installment_count:'')+(r.owner?' · '+r.owner:''),description,start:{date},end:{date:nextDay(date)},transparency:'transparent',visibility:'private',reminders:{useDefault:false,overrides:settings.reminder>0?[{method:'popup',minutes:settings.reminder*1440}]:[]}});
+    const inbound=kind==='recurring'&&r.schedule_type==='income';
+    out.push({key,...(inbound?{colorId:'2'}:{}),summary:(inbound?'Entrata · ':'')+String(r.title)+(number?' · Rata '+number+'/'+r.installment_count:'')+(r.owner?' · '+r.owner:''),description,start:{date},end:{date:nextDay(date)},transparency:'transparent',visibility:'private',reminders:{useDefault:false,overrides:settings.reminder>0?[{method:'popup',minutes:settings.reminder*1440}]:[]}});
   };
   const allowed=r=>{if(settings.owner!=='*'&&r.owner!==settings.owner){diagnostics.excludedOwner++;return false;}if(r.active===0||r.active===false){diagnostics.paused++;return false;}return true;};
   for(const r of state.recurring)if(allowed(r)){const dates=occurrences(r,today,end);if(!dates.length)diagnostics.noDatesInPeriod++;for(const d of dates)add('recurring',r,d,slot(r,d));}
@@ -52,7 +53,7 @@ export function calendarApi(token,guard,fetcher=fetch){
     return res.status===204?null:res.json();
   };
 }
-const eventShape=e=>JSON.stringify([e.summary||'',e.description||'',e.start?.date,e.end?.date,e.transparency,e.visibility,e.reminders?.useDefault, e.reminders?.overrides||[]]);
+const eventShape=e=>JSON.stringify([e.summary||'',e.description||'',e.colorId||'',e.start?.date,e.end?.date,e.transparency,e.visibility,e.reminders?.useDefault, e.reminders?.overrides||[]]);
 export async function reconcileCalendar(api,settings,desired,today,{progress=()=>{},guard=()=>true,concurrency=3,maxWrites=Infinity,writeDelay=0,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
   const check=()=>{if(!guard())throw Error('Sincronizzazione sospesa. Gli eventi già aggiornati restano validi.');};
   const pool=async(items,work)=>{let cursor=0,error=null;const workers=Array.from({length:Math.min(concurrency,items.length)},async()=>{while(!error&&cursor<items.length){const item=items[cursor++];try{check();await work(item);}catch(e){error=e;}}});await Promise.all(workers);if(error)throw error;};
@@ -87,7 +88,7 @@ export async function reconcileCalendar(api,settings,desired,today,{progress=()=
   progress({phase:'updating',done,total:desired.length});
   try{
     await pool(jobs,async({k,id,body,existing})=>{
-      if(existing){await write(base+'/'+enc(existing.id),'PATCH',body);updated++;}
+      if(existing){await write(base+'/'+enc(existing.id),'PATCH',body.colorId?body:{...body,colorId:existing.colorId?null:undefined});updated++;}
       else{
         try{const e=await write(base,'POST',{id,...body});keep.add(e.id||id);created++;}
         catch(err){

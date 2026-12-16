@@ -46,11 +46,12 @@ const PAGES = [
   {id:'overview',label:'Panoramica',icon:'layout-dashboard'},
   {id:'control',label:'Da controllare',icon:'shield'},
   {id:'movements',label:'Movimenti',icon:'arrow-left-right'},
-  {id:'exercises',label:'Bilanci annuali',icon:'calendar'},
+  {id:'exercises',label:'Bilanci annuali',icon:'file-chart'},
   {id:'accounts',label:'Conti e saldi',icon:'wallet'},
   {id:'recurring',label:'Scadenze e rate',icon:'calendar-check'},
-  {id:'insights',label:'Analisi',icon:'chart-no-axes-combined'},
-  {id:'budgets',label:'Budget',icon:'piggy-bank'},
+  {id:'planning',label:'Pianificazione finanziaria',icon:'chart-no-axes-combined'},
+  {id:'insights',label:'Analisi',icon:'chart-pie'},
+  {id:'budgets',label:'Budget',icon:'calculator'},
   {id:'goals',label:'Obiettivi',icon:'target'},
   {id:'family',label:'Famiglia',icon:'users'},
   {id:'settings',label:'Impostazioni',icon:'settings'},
@@ -62,6 +63,12 @@ const PATHS = {
   'arrow-left-right':'M7 7h14m-5-5 5 5-5 5 M17 17H3m5-5-5 5 5 5',
   'calendar-check':'M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16 M8 16l2 2 4-4',
   'chart-no-axes-combined':'M3 20l6-7 5 3 7-10 M16 6h5v5',
+  'chart-pie':'M21 12a9 9 0 1 1-9-9v9z M15 3.5a8.5 8.5 0 0 1 5.5 5.5H15z',
+  'file-chart':'M5 3h10l4 4v14H5z M14 3v5h5 M8 17v-3 M12 17v-6 M16 17v-4',
+  'calculator':'M5 3h14v18H5z M8 6h8v4H8z M8 14h.01 M12 14h.01 M16 14h.01 M8 18h.01 M12 18h.01 M16 18h.01',
+  'panel-left':'M3 4h18v16H3z M9 4v16 M15 9l-3 3 3 3',
+  'panel-right':'M3 4h18v16H3z M9 4v16 M12 9l3 3-3 3',
+  'chevron-down':'M6 9l6 6 6-6',
   'gauge':'M4 17a9 9 0 0 1 16 0 M12 15l5-5 M8 20h8',
   'piggy-bank':'M19 5c-1.5 0-2.5.5-3.4 1.6A9 9 0 0 0 6 11H4a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h1.3c.3.8.7 1.5 1.2 2.1V21h4v-1.4c.5.1 1 .1 1.5.1s1 0 1.5-.1V21h4v-2.9c1.8-1.5 3-3.7 3-6.1 0-1.6-.4-2.9-1.2-4.1L19 5z M16 11h.01',
   'target':'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10 M12 10v4',
@@ -138,13 +145,15 @@ async function init() {
   if(ui.page==='payments')ui.page='recurring'; // Compatibilita con vecchi link salvati.
   if(!PAGES.some(x=>x.id===ui.page))ui.page='overview';
   document.addEventListener('click',onClick);
+  document.addEventListener('keydown',handleSidebarKeydown);
+  window.addEventListener('resize',syncSidebarViewport);
   document.addEventListener('change',onChange);
   document.addEventListener('input',onInput);
   document.addEventListener('beforeinput',moneyBeforeInput);
   document.addEventListener('paste',moneyOnPaste);
   document.addEventListener('focusin',moneyOnFocus);
   document.addEventListener('focusout',moneyOnBlur);
-  window.addEventListener('hashchange',()=>{ui.page=location.hash.slice(1)||'overview';if(ui.page==='payments')ui.page='recurring';ui.pageIndex=0;render();});
+  window.addEventListener('hashchange',()=>{ui.page=location.hash.slice(1)||'overview';if(ui.page==='payments')ui.page='recurring';if(!PAGES.some(p=>p.id===ui.page))ui.page='overview';sidebarRevealPage(ui.page);ui.pageIndex=0;render();});
   render();
   prepareNotifications();
 }
@@ -191,7 +200,112 @@ function monthPicker(){return periodPicker();}
 function pageHead(title,desc,actions=''){return `<div class="page-head"><div><div class="eyebrow">IL VOSTRO QUADRO</div><h1>${title}</h1><p>${desc}</p></div><div class="header-side">${actions}</div></div>`;}
 function selectOwner(){const names=ownerOptions(ui.owner,false);return `<div class="selection-bar"><span class="eyebrow">Visualizza</span>${names.map(o=>`<button class="chip ${ui.owner===o?'selected':''}" data-owner="${esc(o)}">${o==='Famiglia'?'Tutta la famiglia':esc(o)}</button>`).join('')}</div>`;}
 function infoStrip(){return `<div class="info-strip">${icon('shield',16)}<span><strong>Archivio offline sul tuo PC.</strong> I dati vengono salvati nella cartella privata esterna al programma. Il backup ZIP include anche allegati e PDF. Nessun dato viene inviato online; giroconti e prelievi non sono conteggiati due volte.</span></div>`;}
-function navigation(){return `<aside class="sidebar"><div class="brand"><span class="brand-symbol quadra-brand">${quadraMark(39)}</span><span><span class="brand-title">Quadra</span><span class="brand-caption">I CONTI DI CASA, IN ORDINE.</span></span></div><div class="nav"><div class="nav-label eyebrow">Il vostro spazio</div>${PAGES.map(p=>`${p.id==='file-import'?'<div class="nav-import-divider"></div>':''}<button class="nav-btn ${ui.page===p.id?'active':''}" data-nav="${p.id}">${icon(p.icon,18)}<span>${p.label}</span></button>`).join('')}</div><div class="sidebar-bottom"><div class="person-mini"><div class="avatars">${familyMembers().slice(0,3).map(m=>`<span class="avatar">${esc(m.name.slice(0,1).toUpperCase())}</span>`).join('')}</div><div><strong class="small">${esc(familyMembers().length===2?familyMembers().map(m=>m.name).join(' & '):`${familyMembers().length} componenti`)}</strong><div class="dim" style="font-size:10px;margin-top:3px">Gestione personale</div></div></div><div class="side-footer">Solo su questo PC<br>Dati conservati in locale.</div></div></aside>`;}
+// Quadra 1.3: desktop navigation. Preferences are device-local UI only.
+const SIDEBAR_PREFERENCE='quadra-sidebar-mode';
+const SIDEBAR_GROUPS=[
+ {id:'home',label:'Home',pages:['overview','control']},
+ {id:'management',label:'Gestione',pages:['movements','accounts','recurring']},
+ {id:'planning',label:'Pianificazione',pages:['planning','budgets','goals']},
+ {id:'analysis',label:'Analisi',pages:['exercises','insights']},
+ {id:'tools',label:'Strumenti',pages:['family','file-import']},
+ {id:'system',label:'Sistema',pages:['settings']}
+];
+const SIDEBAR_TERMS={overview:'home riepilogo dashboard',control:'verifica anomalie duplicati riconciliazione',movements:'transazioni spese entrate registro',accounts:'conti saldo banca portafoglio',recurring:'calendario ricorrenze pagamenti rate stipendio',planning:'previsione liquidità saldo futuro finanziaria',budgets:'limiti spesa',goals:'risparmio obiettivi',exercises:'bilancio anno storico',insights:'grafici statistiche categorie report',family:'componenti persone intestatari', 'file-import':'importazione excel csv estratto bancario',settings:'preferenze tema backup google calendar'};
+let sidebarPreference=null,sidebarQuery='';
+const sidebarClosedGroups=new Set();
+// Standalone mode has no account guard; online must never redraw a revoked session.
+const sidebarCanRender=()=>typeof window.QuadraAccountGuard!=='function'||window.QuadraAccountGuard()===true;
+function sidebarCompact(){
+ if(sidebarPreference===null){try{const saved=localStorage.getItem(SIDEBAR_PREFERENCE);if(saved==='compact'||saved==='expanded')sidebarPreference=saved;}catch(_){}}
+ return sidebarPreference?sidebarPreference==='compact':typeof window!=='undefined'&&Number(window.innerWidth)>900&&Number(window.innerWidth)<1200;
+}
+function sidebarRevealPage(id){
+ sidebarQuery='';
+ const group=SIDEBAR_GROUPS.find(g=>g.pages.includes(id));
+ if(group)sidebarClosedGroups.delete(group.id);
+}
+const sidebarNorm=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+function sidebarPageMatches(page,query){
+ const source=sidebarNorm(page.label+' '+(SIDEBAR_TERMS[page.id]||''));
+ return sidebarNorm(query).split(/\s+/).every(term=>source.includes(term));
+}
+function sidebarAlerts(){
+ return {
+  control:{count:state.transactions.filter(t=>t.confidence==='da verificare'||t.owner==='Non attribuito').length,label:'movimenti da verificare',singular:'movimento da verificare'},
+  recurring:{count:pendingPaymentSlots(today,today).length,label:'scadenze da confermare oggi',singular:'scadenza da confermare oggi'}
+ };
+}
+function sidebarLink(page,alerts){
+ const a=alerts[page.id],count=a?.count||0,label=page.label+(count?' · '+count+' '+(count===1?a.singular:a.label):'');
+ return `<button type="button" class="nav-btn ${ui.page===page.id?'active':''}" data-nav="${page.id}" data-sidebar-page="${page.id}" title="${esc(label)}" aria-label="${esc(label)}"${ui.page===page.id?' aria-current="page"':''}>${icon(page.icon,19)}<span class="sidebar-link-label">${esc(page.label)}</span>${count?`<span class="sidebar-count" aria-hidden="true">${count>99?'99+':count}</span>`:''}</button>`;
+}
+function navigation(){
+ const compact=sidebarCompact(),alerts=sidebarAlerts(),query=sidebarQuery;
+ const sections=SIDEBAR_GROUPS.map(group=>{
+  const pages=group.pages.map(id=>PAGES.find(p=>p.id===id)).filter(Boolean);
+  const expanded=compact||!!query||!sidebarClosedGroups.has(group.id);
+  const matching=pages.some(p=>sidebarPageMatches(p,query));
+  return `<section class="sidebar-section" data-sidebar-section="${group.id}"${matching?'':' hidden'}><button type="button" class="sidebar-group-toggle" data-sidebar-group="${group.id}" aria-expanded="${expanded}" aria-controls="sidebar-group-${group.id}"${query?' disabled':''}><span>${group.label}</span>${icon('chevron-down',13)}</button><div class="sidebar-group-links" id="sidebar-group-${group.id}"${expanded?'':' hidden'}>${pages.map(p=>sidebarLink(p,alerts)).join('')}</div></section>`;
+ }).join('');
+ const names=familyMembers(),familyLabel=names.length===2?names.map(m=>m.name).join(' & '):names.length===1?names[0].name:`${names.length} componenti`;
+ return `<aside class="sidebar quadra-sidebar" aria-label="Menu Quadra"><div class="sidebar-header"><div class="brand"><span class="brand-symbol quadra-brand">${quadraMark(35)}</span><span class="sidebar-brand-copy"><span class="brand-title">Quadra</span><span class="sidebar-brand-sub">Spazio finanziario</span></span></div><button type="button" class="sidebar-icon-button sidebar-toggle" data-sidebar-toggle aria-label="${compact?'Espandi menu':'Comprimi menu'}" aria-expanded="${!compact}" aria-controls="quadra-desktop-nav" title="${compact?'Espandi menu':'Comprimi menu'}">${icon(compact?'panel-right':'panel-left',18)}</button></div><div class="sidebar-search"><button type="button" data-sidebar-search-trigger class="sidebar-icon-button sidebar-search-trigger" title="Cerca sezioni (Ctrl+K)" aria-label="Cerca sezioni">${icon('search',19)}</button><div class="sidebar-search-field">${icon('search',17)}<input type="search" id="quadra-sidebar-search" value="${esc(query)}" placeholder="Cerca sezioni…" autocomplete="off" aria-label="Cerca sezioni di Quadra"><kbd aria-hidden="true">Ctrl K</kbd></div></div><nav class="nav sidebar-nav" id="quadra-desktop-nav" aria-label="Navigazione principale">${sections}<p class="sidebar-empty" data-sidebar-empty hidden role="status">Nessuna sezione trovata.</p></nav><div class="sidebar-bottom"><div class="person-mini" title="${esc(familyLabel)}"><div class="avatars">${names.length?names.slice(0,3).map(m=>`<span class="avatar">${esc(m.name.slice(0,1).toUpperCase())}</span>`).join(''):`<span class="avatar">${icon('users',15)}</span>`}</div><div class="sidebar-profile-copy"><strong class="small">${esc(familyLabel)}</strong><div class="sidebar-profile-sub">Gestione familiare</div></div></div><div class="side-footer">Solo su questo PC<br>Dati conservati in locale.</div></div></aside>`;
+}
+function refreshSidebarFilter(){
+ if(!sidebarCanRender())return;
+ const rail=$('.quadra-sidebar');if(!rail)return;
+ let count=0;const compact=sidebarCompact(),query=sidebarQuery;
+ for(const section of $$('[data-sidebar-section]',rail)){
+  let matches=0;
+  for(const button of $$('[data-sidebar-page]',section)){
+   const page=PAGES.find(p=>p.id===button.dataset.sidebarPage);
+   button.hidden=!compact&&!sidebarPageMatches(page,query);if(!button.hidden)matches++;
+  }
+  count+=matches;section.hidden=!matches;
+  const group=section.dataset.sidebarSection,toggle=$('[data-sidebar-group]',section),links=$('.sidebar-group-links',section);
+  const expanded=compact||!!query||!sidebarClosedGroups.has(group);
+  toggle.disabled=!!query;toggle.setAttribute('aria-expanded',String(expanded));links.hidden=!expanded;
+ }
+ $('[data-sidebar-empty]',rail).hidden=count>0;
+}
+function changeSidebarMode(compact,{focus=true}={}){
+ if(!sidebarCanRender())return;
+ const layout=$('.layout'),rail=$('.quadra-sidebar');if(!layout||!rail)return;
+ sidebarPreference=compact?'compact':'expanded';sidebarQuery='';
+ try{localStorage.setItem(SIDEBAR_PREFERENCE,sidebarPreference);}catch(_){}
+ layout.classList.toggle('sidebar-compact',compact);rail.outerHTML=navigation();refreshSidebarFilter();
+ if(focus)$('[data-sidebar-toggle]')?.focus({preventScroll:true});
+}
+function syncSidebarViewport(){
+ if(!sidebarCanRender())return;
+ const layout=$('.layout'),rail=$('.quadra-sidebar');if(!layout||!rail)return;
+ const compact=sidebarCompact();
+ if(layout.classList.contains('sidebar-compact')===compact)return;
+ layout.classList.toggle('sidebar-compact',compact);sidebarQuery='';rail.outerHTML=navigation();refreshSidebarFilter();
+}
+function focusSidebarSearch(){
+ if(!sidebarCanRender())return;
+ if(!$('.quadra-sidebar')||window.innerWidth<=900)return;
+ if(sidebarCompact())changeSidebarMode(false,{focus:false});
+ $('#quadra-sidebar-search')?.focus();
+}
+function handleSidebarClick(e){
+ if(!sidebarCanRender())return false;
+ const toggle=e.target.closest('[data-sidebar-toggle]');
+ if(toggle){changeSidebarMode(!sidebarCompact());return true;}
+ if(e.target.closest('[data-sidebar-search-trigger]')){focusSidebarSearch();return true;}
+ const group=e.target.closest('[data-sidebar-group]');
+ if(group){const id=group.dataset.sidebarGroup;if(!sidebarQuery){if(sidebarClosedGroups.has(id))sidebarClosedGroups.delete(id);else sidebarClosedGroups.add(id);refreshSidebarFilter();}return true;}
+ return false;
+}
+function handleSidebarKeydown(e){
+ if(!sidebarCanRender())return;
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&window.innerWidth>900&&!$('.modal-backdrop')&&!$('.quadra-dialog')&&$('.quadra-sidebar')){
+  e.preventDefault();focusSidebarSearch();return;
+ }
+ if(e.target.id!=='quadra-sidebar-search')return;
+ if(e.key==='Escape'){e.preventDefault();sidebarQuery='';e.target.value='';refreshSidebarFilter();}
+ if(e.key==='Enter'){const first=$('[data-sidebar-page]:not([hidden])');if(sidebarQuery&&first){e.preventDefault();first.click();}}
+}
 function bottomNav(){
  const items=[{id:'overview',label:'Panoramica',icon:'layout-dashboard'},{id:'movements',label:'Movimenti',icon:'arrow-left-right'},{id:'add',label:'Nuovo movimento',icon:'plus'},{id:'recurring',label:'Calendario',icon:'calendar'},{id:'mobile-menu',label:'Altro',icon:'more-horizontal'}];
  const mainPages=['overview','movements','recurring'];
@@ -203,10 +317,11 @@ function bottomNav(){
 }
 function render(){
  const page=PAGES.find(p=>p.id===ui.page)||PAGES[0];
- $('#app').innerHTML=`<div class="layout">${navigation()}<main class="main"><header class="topbar"><div class="breadcrumbs"><span>Il tuo spazio</span>${icon('chevron-right',13)}<strong>${page.label}</strong></div><div class="mobile-top"><span class="brand-symbol quadra-brand">${quadraMark(32)}</span><span class="brand-title">Quadra</span></div><div class="top-actions"><span class="status-tag head-desktop">Offline sul PC</span><button class="icon-btn" data-action="theme" title="Scegli tema">${icon('palette',17)}</button><button class="btn primary desktop-add" data-action="add-tx">${icon('plus',16)}<span>Nuovo movimento</span></button></div></header>${infoStrip()}<section id="page-content">${renderPage()}</section></main>${bottomNav()}</div>`;
+ $('#app').innerHTML=`<div class="layout${sidebarCompact()?' sidebar-compact':''}">${navigation()}<main class="main"><header class="topbar"><div class="breadcrumbs"><span>Il tuo spazio</span>${icon('chevron-right',13)}<strong>${page.label}</strong></div><div class="mobile-top"><span class="brand-symbol quadra-brand">${quadraMark(32)}</span><span class="brand-title">Quadra</span></div><div class="top-actions"><span class="status-tag head-desktop">Offline sul PC</span><button class="icon-btn" data-action="theme" title="Scegli tema">${icon('palette',17)}</button><button class="btn primary desktop-add" data-action="add-tx">${icon('plus',16)}<span>Nuovo movimento</span></button></div></header>${infoStrip()}<section id="page-content">${renderPage()}</section></main>${bottomNav()}</div>`;
+ refreshSidebarFilter();
  if(ui.page==='settings')refreshCategorySearch();
 }
-function renderPage(){switch(ui.page){case 'overview':return renderOverview();case 'control':return renderControl();case 'movements':return renderMovements();case 'exercises':return renderExercises();case 'accounts':return renderAccounts();case 'file-import':return renderImportPage();case 'recurring':return renderQuadraSchedule();case 'payments':return renderQuadraSchedule();case 'insights':return renderInsights();case 'budgets':return renderBudgets();case 'goals':return renderGoals();case 'family':return renderFamily();case 'settings':return renderSettings();default:return renderOverview();}}
+function renderPage(){switch(ui.page){case 'overview':return renderOverview();case 'control':return renderControl();case 'movements':return renderMovements();case 'exercises':return renderExercises();case 'accounts':return renderAccounts();case 'file-import':return renderImportPage();case 'recurring':return renderQuadraSchedule();case 'payments':return renderQuadraSchedule();case 'planning':return renderFinancialPlanning();case 'insights':return renderInsights();case 'budgets':return renderBudgets();case 'goals':return renderGoals();case 'family':return renderFamily();case 'settings':return renderSettings();default:return renderOverview();}}
 function kpi(name,value,note,ic='wallet',tone=''){return `<div class="card kpi"><div class="kpi-name"><span>${name}</span><span class="kpi-icon">${icon(ic,15)}</span></div><div class="kpi-amt money ${tone}">${value}</div><div class="kpi-note">${note}</div></div>`;}
 function sumChart(months){
  const incoming=months.map(m=>income(m));const outgoing=months.map(m=>spend(m));const top=Math.max(1,...incoming,...outgoing)*1.18;
@@ -227,6 +342,7 @@ function renderOverview(){
  const latest=[...rows].sort((a,b)=>b.occurred_on.localeCompare(a.occurred_on)).slice(0,6);
  const top=categoryBreakdown(rows).slice(0,4),total=top.reduce((n,x)=>n+x.value,0);
  return `${pageHead('I tuoi conti, in ordine','Un quadro semplice di entrate, uscite e scadenze.',monthPicker())}${selectOwner()}
+ <article class="card section-spacer"><div class="card-top"><div><h2>Pianificazione finanziaria</h2><p class="subheading">Anticipa entrate, rate e spese programmate senza modificare i saldi effettivi.</p></div><button class="btn primary" data-nav="planning">Apri previsioni ${icon('chevron-right',15)}</button></div></article>
  ${!familyMembers().length?`<article class="card" style="margin-bottom:18px"><div class="card-top"><div><h2>Benvenuto in Quadra</h2><p class="subheading">Questa installazione è vuota e non contiene dati di altre persone.</p></div>${icon('users',19)}</div><p class="explain">Per iniziare aggiungi un componente nella sezione Famiglia, poi crea i tuoi conti in Conti e saldi. Potrai inserire movimenti, rate e scadenze oppure importare un file bancario.</p><button class="btn primary" data-nav="family">Configura la famiglia</button></article>`:''}
  <div class="grid kpis">
   ${kpi('Entrate registrate',fmt(inc),'Movimenti effettivi del periodo','arrow-down-right','positive')}
@@ -262,7 +378,7 @@ function renderUpcoming(limit=6){
  const all=[...dueEvents(ui.month),...dueEvents(monthShift(ui.month,1)),...planned].sort((a,b)=>a.iso.localeCompare(b.iso));
  const events=all.filter(r=>r.iso>=today).slice(0,limit);
  if(!events.length)return '<div class="empty">Nessuna scadenza futura con data verificata. Trovi tutte le spese periodiche nel registro ricorrenze.</div>';
- return `<div class="timeline">${events.map(r=>`<div class="timeline-item"><span class="timeline-date">${Number(r.iso.slice(-2))}<small>${monthNames[Number(r.iso.slice(5,7))-1].slice(0,3)}</small></span><div class="timeline-body"><strong>${esc(r.title)}</strong><p>${esc(r.owner)} / ${esc(categoryLabel(r.category))}</p></div><span class="timeline-amount">${fmt(r.amount_cents)}</span></div>`).join('')}</div>`;
+ return `<div class="timeline">${events.map(r=>`<div class="timeline-item"><span class="timeline-date">${Number(r.iso.slice(-2))}<small>${monthNames[Number(r.iso.slice(5,7))-1].slice(0,3)}</small></span><div class="timeline-body"><strong>${esc(r.title)}</strong><p>${esc(r.owner)} / ${esc(categoryLabel(r.category))}</p></div><span class="timeline-amount ${recurrenceMovementKind(r)==='income'?'positive':''}">${recurrenceMovementKind(r)==='income'?'+ ':''}${fmt(r.amount_cents)}</span></div>`).join('')}</div>`;
 }
 function renderMovements(){
  let rows=scoped(periodTx()).filter(t=>(ui.kind==='all'||t.kind===ui.kind)&&(ui.category==='Tutte'||t.category===ui.category)&&(!ui.attachmentsOnly||(t.attachments?.length>0))&&(ui.accountFilter==='all'||(ui.accountFilter==='unassigned'?!t.account_id:t.account_id===ui.accountFilter)));
@@ -431,10 +547,12 @@ async function saveBackupToFolder(){
 }
 
 function onClick(e){
+ if(handleSidebarClick(e))return;
  const ctl=e.target.closest("[data-control-expand],[data-control-transfer],[data-control-payment],[data-control-duplicate]");if(ctl){if(ctl.dataset.controlExpand){const k=ctl.dataset.controlExpand;if(controlExpanded.has(k))controlExpanded.delete(k);else controlExpanded.add(k);render();}else if(ctl.dataset.controlTransfer)void controlReconcileTransfer(ctl.dataset.controlTransfer);else if(ctl.dataset.controlPayment)void controlAssociatePayment(ctl.dataset.controlPayment);else if(ctl.dataset.controlDuplicate)void controlConfirmDuplicate(ctl.dataset.controlDuplicate);return;}
  const themeChoice=e.target.closest('[data-set-theme]');if(themeChoice){applyTheme(themeChoice.dataset.setTheme);themeChoice.closest('.modal-backdrop')?.remove();render();toast('Tema aggiornato');return;}
- const nav=e.target.closest('[data-nav]');if(nav){ui.page=nav.dataset.nav;ui.pageIndex=0;location.hash=ui.page;render();window.scrollTo(0,0);return;}
+ const nav=e.target.closest('[data-nav]');if(nav){ui.page=nav.dataset.nav;sidebarRevealPage(ui.page);ui.pageIndex=0;location.hash=ui.page;render();window.scrollTo(0,0);return;}
  const month=e.target.closest('[data-month]');if(month){ui.month=monthShift(ui.month,Number(month.dataset.month));ui.year=Number(ui.month.slice(0,4));ui.quarter=Math.ceil(Number(ui.month.slice(5,7))/3);ui.pageIndex=0;render();return;}
+ const forecast=e.target.closest('[data-forecast-period]');if(forecast){ui.forecastPeriod=forecast.dataset.forecastPeriod;render();return;}
  if(handleScheduleClick(e))return;
  if(handlePaymentClick(e))return;
  if(handleAccountingClick(e))return;
@@ -494,6 +612,7 @@ function onChange(e){
  if(field==='attachments-only'){ui.attachmentsOnly=e.target.checked;ui.pageIndex=0;render();}
 }
 function onInput(e){
+ if(e.target.id==='quadra-sidebar-search'){sidebarQuery=e.target.value;refreshSidebarFilter();return;}
  if(moneyOnInput(e))return;
  if(e.target.id==='category-search'){ui.categorySearch=e.target.value;refreshCategorySearch();return;}
  if(handleAccountingInput(e))return;
@@ -769,8 +888,8 @@ function openModal(table,id=null,preset='other'){
   <div id="attachment-list" class="attachment-grid"></div><p class="form-hint">I file restano sul PC, nella cartella allegati/. Per salvarli tutti insieme usa Backup completo ZIP.</p></div>`;
  }
  if(table==='recurring'){
-  const r=existing||{title:'',owner:'Famiglia',category:defaultCategory(preset==='financing'?'Finanziamento':preset==='subscription'?'Abbonamenti':'Altro'),amount_cents:0,frequency:'monthly',due_day:Number(today.slice(8)),confidence:'verificato',note:'',active:1,start_on:today,end_on:'',schedule_type:preset,track_payments:1};
-  title=isEdit?'Modifica scadenza':'Nuova scadenza';
+  const r=existing||{title:'',owner:'Famiglia',category:defaultCategory(preset==='income'?'Entrate':preset==='financing'?'Finanziamento':preset==='subscription'?'Abbonamenti':'Altro'),amount_cents:0,frequency:'monthly',due_day:Number(today.slice(8)),confidence:'verificato',note:'',active:1,start_on:today,end_on:'',schedule_type:preset,track_payments:1};
+  title=isEdit?'Modifica scadenza':preset==='income'?'Nuova entrata ricorrente':'Nuova scadenza';
   const initialScheduleType=scheduleType(r);
   body=`${wrapField('Descrizione',formInput('title',r.title,'text','required maxlength="120"'))}
   <div class="field-row">${wrapField('Importo in euro',moneyInput('amount_eur',num(r.amount_cents)))}${wrapField('Periodicità',`<select name="frequency">${recurrenceFrequencyOptions(r.frequency)}</select>`)}</div>
@@ -778,6 +897,9 @@ function openModal(table,id=null,preset='other'){
   ${wrapField('Tipo di importo',formSelect('amount_type',['Fisso','Variabile'],r.amount_type==='variable'?'Variabile':'Fisso'),'Per importi variabili inserisci una stima; alla conferma potrai indicare la cifra effettiva.')}
   <div class="field-row">${wrapField('Tipo',`<select name="schedule_type">${scheduleTypeOptions(initialScheduleType)}</select>`)}${wrapField('Riferito a',formSelect('owner',ownerOptions(r.owner,false),r.owner))}</div>
   <p class="form-hint" data-recurrence-type-hint></p>
+  <div data-income-fields ${initialScheduleType==='income'?'':'hidden'}>${wrapField('Tipologia di entrata',`<select name="income_type">${Object.entries(INCOME_TYPES).map(([k,v])=>`<option value="${k}" ${(r.income_type||'salary')===k?'selected':''}>${esc(v)}</option>`).join('')}</select>`)}</div>
+  ${wrapField('Conto previsto (accredito o addebito)',`<select name="account_id">${accountOpts(r.account_id||'')}</select>`,'Se non assegnato, il totale previsto include la ricorrenza ma non il saldo di un singolo conto.')}
+  <div data-transfer-fields ${initialScheduleType==='transfer'?'':'hidden'}>${wrapField('Conto di destinazione',`<select name="counterparty_account_id">${accountOpts(r.counterparty_account_id||'')}</select>`)}</div>
   ${wrapField('Categoria',`<select name="category">${categoryOptions(r.category)}</select>`)}
   <div class="field-row">${wrapField('Giorno di scadenza (1-31)',formInput('due_day',r.due_day||1,'number','min="1" max="31" required'))}${wrapField('Affidabilita',formSelect('confidence',['verificato','stimato','provvisorio','da verificare'],r.confidence))}</div>
   <div class="field-row">${wrapField('Valida dal (necessaria per cadenze non mensili)',formInput('start_on',r.start_on||'','date'))}${wrapField('Termina il (facoltativo)',formInput('end_on',r.end_on||'','date'))}</div>
@@ -807,9 +929,9 @@ function openModal(table,id=null,preset='other'){
   };
   frequency.addEventListener('change',update);form.elements.start_on.addEventListener('change',update);update();
   const type=form.elements.schedule_type,hint=form.querySelector('[data-recurrence-type-hint]');
-  const describe=()=>{hint.textContent=type.value==='installment'?'Per un numero definito di rate usa il pulsante Rateizzazione (numero di rate).':type.value==='transfer'?'Il movimento confermato sarà un giroconto, non una spesa.':type.value==='savings'?'Il movimento confermato sarà un investimento, non una spesa.':['financing','mortgage','rent'].includes(type.value)?'Se conosci il termine del contratto, indica la data di fine.':'';hint.hidden=!hint.textContent;};
+  const describe=()=>{form.querySelector('[data-income-fields]').hidden=type.value!=='income';form.querySelector('[data-transfer-fields]').hidden=type.value!=='transfer';hint.textContent=type.value==='income'?'Il movimento confermato sarà un accredito, non una spesa.':type.value==='installment'?'Per un numero definito di rate usa il pulsante Rateizzazione (numero di rate).':type.value==='transfer'?'Il movimento confermato sarà un giroconto, non una spesa.':type.value==='savings'?'Il movimento confermato sarà un investimento, non una spesa.':['financing','mortgage','rent'].includes(type.value)?'Se conosci il termine del contratto, indica la data di fine.':'';hint.hidden=!hint.textContent;};
   type.addEventListener('change',()=>{describe();if(!existing){
-    const suggested={subscription:'Abbonamenti',financing:'Finanziamento',mortgage:'Mutuo casa',installment:'Finanziamento',utility:'Luce',insurance:'Assicurazioni',rent:'Affitto',tax:'TARI e tributi locali',savings:'Risparmio',transfer:'Giroconti',other:'Altro'}[type.value];
+    const suggested={subscription:'Abbonamenti',financing:'Finanziamento',mortgage:'Mutuo casa',installment:'Finanziamento',utility:'Luce',insurance:'Assicurazioni',rent:'Affitto',tax:'TARI e tributi locali',savings:'Risparmio',transfer:'Giroconti',income:'Entrate',other:'Altro'}[type.value];
     const cat=defaultCategory(suggested);if([...form.elements.category.options].some(o=>o.value===cat))form.elements.category.value=cat;
     form.elements.amount_type.value=type.value==='utility'?'Variabile':'Fisso';
   }});describe();
@@ -824,7 +946,11 @@ function openModal(table,id=null,preset='other'){
    }
    if(table==='recurring'){
      const schedule_type=String(val('schedule_type')||'other');
-     item={title:val('title'),amount_cents:cents('amount_eur'),frequency:val('frequency'),interval_months:val('frequency')==='custom'?Number(val('interval_months')):null,amount_type:val('amount_type')==='Variabile'?'variable':'fixed',owner:val('owner'),category:val('category'),due_day:Number(val('due_day')),confidence:val('confidence'),start_on:val('start_on')||null,end_on:val('end_on')||null,note:val('note'),active:Number(val('active')),track_payments:fd.has('track_payments')?1:0,track_from:existing?.track_from||(fd.has('track_payments')?(!existing&&preset==='subscription'?(val('start_on')||today):today):null),schedule_type,is_subscription:schedule_type==='subscription'?1:0};
+     item={title:val('title'),amount_cents:cents('amount_eur'),frequency:val('frequency'),interval_months:val('frequency')==='custom'?Number(val('interval_months')):null,amount_type:val('amount_type')==='Variabile'?'variable':'fixed',owner:val('owner'),category:val('category'),due_day:Number(val('due_day')),confidence:val('confidence'),start_on:val('start_on')||null,end_on:val('end_on')||null,note:val('note'),active:Number(val('active')),track_payments:fd.has('track_payments')?1:0,track_from:existing?.track_from||(fd.has('track_payments')?(!existing&&preset==='subscription'?(val('start_on')||today):today):null),schedule_type,is_subscription:schedule_type==='subscription'?1:0,account_id:String(val('account_id')||''),income_type:schedule_type==='income'?String(val('income_type')||'other_income'):null,counterparty_account_id:schedule_type==='transfer'?String(val('counterparty_account_id')||''):''};
+      if(item.amount_cents<=0)throw new Error('Inserisci un importo positivo');
+      if(item.schedule_type==='income'&&!Object.hasOwn(INCOME_TYPES,item.income_type))throw new Error('Tipologia di entrata non valida');
+      if(item.account_id&&item.account_id===item.counterparty_account_id)throw new Error('Origine e destinazione devono essere diverse');
+      if(existing&&recurrenceMovementKind(existing)!==recurrenceMovementKind(item)&&state.transactions.some(t=>t.payment_ref_kind==='recurring'&&t.payment_ref_id===id))throw new Error('Per conservare i movimenti già collegati, termina questa ricorrenza e creane una nuova.');
      if(item.frequency!=='monthly'&&!validDate(item.start_on||'')&&(!existing||existing.frequency!==item.frequency||Boolean(item.start_on)))throw new Error('Indica la prima data di scadenza per questa periodicità');
      if(item.frequency==='custom'&&(!Number.isInteger(item.interval_months)||item.interval_months<1||item.interval_months>120))throw new Error('Intervallo non valido');
      if(existing&&(existing.frequency!==item.frequency||(item.frequency==='custom'&&Number(existing.interval_months)!==item.interval_months)||(item.frequency==='weekly'&&existing.start_on!==item.start_on))&&state.transactions.some(t=>t.payment_ref_kind==='recurring'&&t.payment_ref_id===id))throw new Error('Per conservare i pagamenti già collegati, termina questa ricorrenza e creane una con la nuova periodicità.');
@@ -1167,7 +1293,7 @@ function createIcs(recs,from,to,reminder,amounts=false){
     for(const iso of series){
       const key=repeating?'serie':iso.replace(/-/g,'');
       const uid=`quadra-${String(r.id).replace(/[^a-zA-Z0-9-]/g,'-')}-${key}@quadra.offline`;
-      const summary=`Quadra · ${r.title}${r._isPaymentPlan?' · rata '+r._paymentNumbers[iso]+'/'+r._paymentTotal:''}`;
+      const summary=`Quadra · ${recurrenceMovementKind(r)==='income'?'Entrata · ':''}${r.title}${r._isPaymentPlan?' · rata '+r._paymentNumbers[iso]+'/'+r._paymentTotal:''}`;
       let desc=`Scadenza familiare - ${r.owner}. Categoria: ${categoryLabel(r.category,true)}. Esportata manualmente da Quadra Offline.`;
       if(amounts)desc+=` Importo indicativo: ${fmt(r.amount_cents)}.`;
       parts.push('BEGIN:VEVENT',`UID:${uid}`,`DTSTAMP:${stamp}`,`DTSTART;VALUE=DATE:${iso.replace(/-/g,'')}`,`DTEND;VALUE=DATE:${nextIsoDay(iso).replace(/-/g,'')}`,`SUMMARY:${icsEscape(summary)}`,`DESCRIPTION:${icsEscape(desc)}`,'TRANSP:TRANSPARENT');

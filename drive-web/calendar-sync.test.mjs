@@ -72,3 +72,9 @@ test('projection counts excluded paid/paused/no-date commitments and prioritizes
  assert.equal(report.total,events.length);assert.equal(report.paused,1);assert.equal(report.noDatesInPeriod,1);assert.equal(report.alreadyPaid,2);
  assert.deepEqual(events.map(x=>x.start.date),events.map(x=>x.start.date).sort());
 });
+
+test('entrate ricorrenti: titolo e colore distinti, importo sempre facoltativo',()=>{
+ const source={recurring:[{id:'salary',schedule_type:'income',title:'Stipendio',owner:'Andrea',amount_cents:200000,dates:['2026-12-27']}],payment_plans:[],transactions:[]};
+ const event=projectEvents(source,settings,day,model)[0];
+ assert.equal(event.colorId,'2');assert.match(event.summary,/^Entrata · Stipendio/);assert.equal(event.description,'');
+});

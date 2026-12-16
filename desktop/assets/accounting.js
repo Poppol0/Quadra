@@ -263,7 +263,7 @@ function openAccountEditor(id=null){
  });
 }
 function accountUsage(id){
- return {movimenti:state.transactions.filter(t=>t.account_id===id||t.counterparty_account_id===id).length,estratti:state.statements.filter(s=>s.account_id===id).length,rate:(state.payment_plans||[]).filter(p=>p.account_id===id).length,ricorrenze:state.recurring.filter(r=>r.account_id===id).length};
+ return {movimenti:state.transactions.filter(t=>t.account_id===id||t.counterparty_account_id===id).length,estratti:state.statements.filter(s=>s.account_id===id).length,rate:(state.payment_plans||[]).filter(p=>p.account_id===id).length,ricorrenze:state.recurring.filter(r=>r.account_id===id||r.counterparty_account_id===id).length};
 }
 async function removeAccount(id){
  const a=accountById(id);if(!a)return;
@@ -334,7 +334,7 @@ function openStatementEditor(id=null){
  }
 }
 function handleAccountingClick(e){
- const mobileGoto=e.target.closest('[data-mobile-go]');if(mobileGoto){closeModal(mobileGoto.closest('.modal-backdrop'));ui.page=mobileGoto.dataset.mobileGo;ui.pageIndex=0;location.hash=ui.page;render();return true;}
+ const mobileGoto=e.target.closest('[data-mobile-go]');if(mobileGoto){closeModal(mobileGoto.closest('.modal-backdrop'));ui.page=mobileGoto.dataset.mobileGo;sidebarRevealPage(ui.page);ui.pageIndex=0;location.hash=ui.page;render();return true;}
  const mode=e.target.closest('[data-period-mode]');if(mode){ui.periodMode=mode.dataset.periodMode;ui.pageIndex=0;render();return true;}
  const openM=e.target.closest('[data-open-month]');if(openM){ui.month=openM.dataset.openMonth;ui.year=Number(ui.month.slice(0,4));ui.periodMode='month';ui.page='overview';location.hash='overview';render();return true;}
  const openQ=e.target.closest('[data-open-quarter]');if(openQ){ui.quarter=Number(openQ.dataset.openQuarter);ui.periodMode='quarter';ui.page='overview';location.hash='overview';render();return true;}
@@ -661,7 +661,7 @@ function controlData(){
 const controlLabels={transfers:'Giroconti da abbinare',payments:'Pagamenti da associare',duplicates:'Possibili duplicati',noAccount:'Movimenti senza conto',noCategory:'Movimenti da classificare',incomplete:'Trasferimenti da completare',review:'Movimenti da verificare',overdue:'Scadenze da confermare (ultimi 12 mesi)',unknownDates:'Ricorrenze con data da verificare',statements:'Estratti conto con scostamenti',budgets:'Budget superati (mese corrente)',balances:'Conti senza saldo verificato',staleBalances:'Saldi da verificare (oltre 60 giorni)'};
 function controlSummary(){
  const data=controlData(),entries=Object.entries(controlLabels);
- return `<article class="card"><div class="card-top"><div><h2>Da controllare</h2><p class="subheading">Tutta la famiglia · anomalie e suggerimenti</p></div>${icon('shield',18)}</div><ul class="notice-list">${entries.filter(([k])=>data[k].length).slice(0,6).map(([k,label])=>`<li><strong>${data[k].length}</strong> · ${label}</li>`).join('')||'<li>Nessuna anomalia rilevata nei controlli disponibili.</li>'}</ul><div class="card-foot"><span>Quadra 1.1</span><button class="btn primary sm" data-nav="control">Apri centro di controllo</button></div></article>`;
+ return `<article class="card"><div class="card-top"><div><h2>Da controllare</h2><p class="subheading">Tutta la famiglia · anomalie e suggerimenti</p></div>${icon('shield',18)}</div><ul class="notice-list">${entries.filter(([k])=>data[k].length).slice(0,6).map(([k,label])=>`<li><strong>${data[k].length}</strong> · ${label}</li>`).join('')||'<li>Nessuna anomalia rilevata nei controlli disponibili.</li>'}</ul><div class="card-foot"><span>Controlli disponibili</span><button class="btn primary sm" data-nav="control">Apri centro di controllo</button></div></article>`;
 }
 const controlSlotKey=s=>[s.kind,s.id,s.slot].join('|');
 const controlTxLine=t=>`${formatDate(t.occurred_on)} · ${esc(t.merchant||categoryLabel(t.category))} · ${fmt(t.amount_cents)} · ${esc(accountName(t.account_id))}`;
@@ -681,7 +681,7 @@ function controlItem(key,x){
 }
 function renderControl(){
  const data=controlData();
- return `${pageHead('Centro di controllo','Quadra 1.1 · Tutta la famiglia. Controlli operativi, senza modifiche automatiche.')}
+ return `${pageHead('Centro di controllo','Tutta la famiglia. Controlli operativi, senza modifiche automatiche.')}
  <article class="card"><div class="card-top"><div><h2>Servizi e archivio</h2><p class="subheading">Stato sul dispositivo corrente · nessun nuovo accesso richiesto</p></div>${icon('shield',18)}</div>${window.QuadraControlServices?.()||'<p class="explain">Archivio locale. Servizi Google non configurati in questa modalità.</p>'}<div class="card-foot"><button class="btn ghost sm" data-nav="settings">Apri impostazioni</button></div></article>
  <div class="grid two-col section-spacer">${Object.entries(controlLabels).map(([key,label])=>{const rows=data[key],limit=controlExpanded.has(key)?rows.length:8;return `<article class="card"><div class="card-top"><div><h2>${label}</h2><p class="subheading">${rows.length?'Da verificare':'Nessuna segnalazione'}</p></div><span class="badge ${rows.length?'warn':'soft'}">${rows.length}</span></div>${rows.slice(0,limit).map(x=>`<div class="control-row">${controlItem(key,x)}</div>`).join('')}${rows.length>8?`<button class="btn ghost sm" data-control-expand="${key}">${controlExpanded.has(key)?'Mostra meno':'Mostra tutti ('+rows.length+')'}</button>`:''}</article>`;}).join('')}</div>
  <p class="form-hint section-spacer">Le proposte di abbinamento non sono certezze. Per i giroconti vengono proposti solo abbinamenti univoci dello stesso giorno, importo e segno opposto su conti distinti, con indicazione di giroconto. Documenti, pagamenti già associati e coppie ambigue restano da verificare manualmente. Le scadenze arretrate considerate coprono gli ultimi 12 mesi.</p>`;
