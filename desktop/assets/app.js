@@ -898,6 +898,7 @@ function openModal(table,id=null,preset='other'){
   <div data-custom-period ${r.frequency==='custom'?'':'hidden'}>${wrapField('Intervallo in mesi',formInput('interval_months',r.interval_months||1,'number','min="1" max="120"'))}</div>
   ${wrapField('Tipo di importo',formSelect('amount_type',['Fisso','Variabile'],r.amount_type==='variable'?'Variabile':'Fisso'),'Per importi variabili inserisci una stima; alla conferma potrai indicare la cifra effettiva.')}
   <div class="field-row">${wrapField('Tipo',`<select name="schedule_type">${scheduleTypeOptions(initialScheduleType)}</select>`)}${wrapField('Riferito a',formSelect('owner',ownerOptions(r.owner,false),r.owner))}</div>
+  ${financeToggleMarkup()}
   <p class="form-hint" data-recurrence-type-hint></p>
   <div data-income-fields ${initialScheduleType==='income'?'':'hidden'}>${wrapField('Tipologia di entrata',`<select name="income_type">${Object.entries(INCOME_TYPES).map(([k,v])=>`<option value="${k}" ${(r.income_type||'salary')===k?'selected':''}>${esc(v)}</option>`).join('')}</select>`)}</div>
   ${wrapField('Conto previsto (accredito o addebito)',`<select name="account_id">${accountOpts(r.account_id||'')}</select>`,'Se non assegnato, il totale previsto include la ricorrenza ma non il saldo di un singolo conto.')}
@@ -930,6 +931,7 @@ function openModal(table,id=null,preset='other'){
     if(frequency.value==='weekly'&&form.elements.start_on.value)day.value=Number(form.elements.start_on.value.slice(8));
   };
   frequency.addEventListener('change',update);form.elements.start_on.addEventListener('change',update);update();
+  bindFinanceToggle(form,existing);
   const type=form.elements.schedule_type,hint=form.querySelector('[data-recurrence-type-hint]');
   const describe=()=>{form.querySelector('[data-income-fields]').hidden=type.value!=='income';form.querySelector('[data-transfer-fields]').hidden=type.value!=='transfer';hint.textContent=type.value==='income'?'Il movimento confermato sarà un accredito, non una spesa.':type.value==='installment'?'Per un numero definito di rate usa il pulsante Rateizzazione (numero di rate).':type.value==='transfer'?'Il movimento confermato sarà un giroconto, non una spesa.':type.value==='savings'?'Il movimento confermato sarà un investimento, non una spesa.':['financing','mortgage','rent'].includes(type.value)?'Se conosci il termine del contratto, indica la data di fine.':'';hint.hidden=!hint.textContent;};
   type.addEventListener('change',()=>{describe();if(!existing){
@@ -950,6 +952,7 @@ function openModal(table,id=null,preset='other'){
      const schedule_type=String(val('schedule_type')||'other');
      item={title:val('title'),amount_cents:cents('amount_eur'),frequency:val('frequency'),interval_months:val('frequency')==='custom'?Number(val('interval_months')):null,amount_type:val('amount_type')==='Variabile'?'variable':'fixed',owner:val('owner'),category:val('category'),due_day:Number(val('due_day')),confidence:val('confidence'),start_on:val('start_on')||null,end_on:val('end_on')||null,note:val('note'),active:Number(val('active')),track_payments:fd.has('track_payments')?1:0,track_from:existing?.track_from||(fd.has('track_payments')?(!existing&&preset==='subscription'?(val('start_on')||today):today):null),schedule_type,is_subscription:schedule_type==='subscription'?1:0,account_id:String(val('account_id')||''),income_type:schedule_type==='income'?String(val('income_type')||'other_income'):null,counterparty_account_id:schedule_type==='transfer'?String(val('counterparty_account_id')||''):''};
       if(item.amount_cents<=0)throw new Error('Inserisci un importo positivo');
+      if(['mortgage','financing','installment'].includes(schedule_type))item.monitor_finance=fd.has('monitor_finance');
       if(item.schedule_type==='income'&&!Object.hasOwn(INCOME_TYPES,item.income_type))throw new Error('Tipologia di entrata non valida');
       if(item.account_id&&item.account_id===item.counterparty_account_id)throw new Error('Origine e destinazione devono essere diverse');
       if(existing&&recurrenceMovementKind(existing)!==recurrenceMovementKind(item)&&state.transactions.some(t=>t.payment_ref_kind==='recurring'&&t.payment_ref_id===id))throw new Error('Per conservare i movimenti già collegati, termina questa ricorrenza e creane una nuova.');

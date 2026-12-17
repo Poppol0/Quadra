@@ -1,9 +1,8 @@
 {
- "version":"1.4",
+ "version":"1.4.1",
  "date":"2026-12-17",
  "changes":[
-  "Google Calendar: scegli un calendario Quadra esistente anche da un nuovo dispositivo. Nessun nuovo calendario senza conferma.",
-  "Finanziamenti e investimenti: riepilogo mensile, rate in scadenza, capitale residuo e interessi.",
-  "Piano di ammortamento manuale o CSV e valutazioni dei PAC e degli investimenti, senza duplicare i movimenti."
+  "Nuova opzione «Monitora come finanziamento» per rate, mutui e finanziamenti.",
+  "Le rateizzazioni semplici restano nelle scadenze, nelle previsioni e in Google Calendar, ma non nel riepilogo dei finanziamenti."
  ]
 }

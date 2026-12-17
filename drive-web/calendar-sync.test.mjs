@@ -90,3 +90,9 @@ test('due calendari omonimi: cerca anche nascosti, recupera il binding storico s
  await assert.rejects(recoverCalendar(async()=>({...cal,summary:'Famiglia'}),id));
  await assert.rejects(recoverCalendar(async path=>path.includes('/events')?{items:[event,{extendedProperties:{private:{quadraBinding:'other',quadraKey:'k'}}}]}:cal,id));
 });
+test('il monitoraggio finanziario non altera gli eventi né le loro chiavi',()=>{
+ const data=structuredClone(state);
+ const before=projectEvents(data,settings,day,model);
+ for(const item of [...data.recurring,...data.payment_plans])item.monitor_finance=false;
+ assert.deepEqual(projectEvents(data,settings,day,model),before);
+});

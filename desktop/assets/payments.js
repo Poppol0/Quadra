@@ -100,12 +100,32 @@ function renderPaymentPlaceholders(){
   return `<div class="pending-box"><div class="pending-heading"><div><h3>${icon('clock',18)} Movimenti previsti <span class="badge warn">${pending.length} da confermare</span></h3><p>Non sono ancora contabilizzati. Conferma l’entrata o l’uscita, oppure collegala a un movimento già importato.</p></div><button class="btn ghost sm" data-nav="recurring">Scadenze e rate</button></div>
   <div class="pending-rows">${pending.slice(0,limit).map(s=>`<div class="pending-row"><div class="pending-row-date">${formatDate(s.date)}</div><div class="pending-row-body"><strong>${esc(s.title)}</strong><span>${esc(s.owner)}${s.number?' · rata '+s.number+'/'+s.total:''} · Da confermare</span></div><strong class="${s.movement_kind==='income'?'positive':''}">${s.movement_kind==='income'?'+ ':''}${fmt(s.amount_cents)}</strong><button class="btn primary sm" data-confirm-slot="${s.kind}|${esc(s.id)}|${esc(s.slot)}">Conferma</button></div>`).join('')}</div>${pending.length>limit?`<div class="card-foot">Altre ${pending.length-limit} scadenze. Apri Scadenze e rate per consultarle.</div>`:''}</div>`;
 }
-function openInstallmentModal(id=null){
-  const p=(state.payment_plans||[]).find(x=>x.id===id)||{id:'',title:'',owner:familyMembers()[0]?.name||'Famiglia',category:defaultCategory('Finanziamento'),amount_cents:0,installment_count:3,paid_before:0,first_due_on:today,interval_months:1,account_id:'',note:'',active:1};
+// This flag controls the finance view only, never payment tracking.
+function financeTracked(record,type){
+ if(typeof record?.monitor_finance==='boolean')return record.monitor_finance;
+ const d=record?.finance14;
+ return type==='mortgage'||type==='financing'||(d?.type==='loan'&&(d.rate>0||Boolean(d.rows?.length)));
+}
+function financeToggleMarkup(){
+ return '<div data-finance-option hidden><label style="display:flex;align-items:center;gap:10px;cursor:pointer"><input style="width:18px;height:18px;flex:none" type="checkbox" name="monitor_finance">Monitora come finanziamento</label><p class="form-hint">Mostra capitale, interessi e ammortamento in Finanziamenti e investimenti. Se disattivi, le scadenze e i dati salvati restano invariati.</p></div>';
+}
+function bindFinanceToggle(form,record){
+ const type=form.elements.schedule_type,box=form.elements.monitor_finance,area=form.querySelector('[data-finance-option]');
+ const original=type.value,choices=new Map([[original,financeTracked(record,original)]]);
+ box.addEventListener('change',()=>choices.set(type.value,box.checked));
+ function update(){
+  area.hidden=box.disabled=!['mortgage','financing','installment'].includes(type.value);
+  box.checked=choices.get(type.value)??financeTracked(null,type.value);
+ }
+ type.addEventListener('change',update);update();
+}
+function openInstallmentModal(id=null,preset='installment'){
+  const p=(state.payment_plans||[]).find(x=>x.id===id)||{schedule_type:preset,id:'',title:'',owner:familyMembers()[0]?.name||'Famiglia',category:defaultCategory('Finanziamento'),amount_cents:0,installment_count:3,paid_before:0,first_due_on:today,interval_months:1,account_id:'',note:'',active:1};
   const editing=Boolean(id);
   const opts=(state.accounts||[]).filter(a=>a.type==='bank'&&(a.active!==false||a.id===p.account_id));
   const body=`${wrapField('Nome dell’acquisto / esercente',formInput('title',p.title,'text','required maxlength="120" placeholder="Esempio: acquisto PayPal"'))}
   ${wrapField('Tipo di piano',`<select name="schedule_type">${['installment','financing','mortgage'].map(t=>`<option value="${t}" ${paymentPlanType(p)===t?'selected':''}>${scheduleTypeLabel(t)}</option>`).join('')}</select>`)}
+  ${financeToggleMarkup()}
   <div class="field-row">${wrapField('Importo di ogni rata (€)',moneyInput('amount_eur',num(p.amount_cents)))}${wrapField('Numero totale rate',formInput('installment_count',p.installment_count,'number','required min="2" max="240"'))}</div>
   <div class="field-row">${wrapField('Prima scadenza',formInput('first_due_on',p.first_due_on,'date','required'))}${wrapField('Cadenza',`<select name="interval_months">${[[1,'Ogni mese'],[2,'Ogni 2 mesi'],[3,'Ogni 3 mesi'],[6,'Ogni 6 mesi'],[12,'Ogni anno']].map(([v,l])=>`<option value="${v}" ${Number(p.interval_months)===v?'selected':''}>${l}</option>`).join('')}</select>`)}</div>
   <div class="field-row">${wrapField('Pagato da',formSelect('owner',ownerOptions(p.owner,false),p.owner))}${wrapField('Categoria',`<select name="category">${categoryOptions(p.category)}</select>`)}</div>
@@ -116,13 +136,14 @@ function openInstallmentModal(id=null){
   const modal=document.createElement('div');modal.className='modal-backdrop';
   modal.innerHTML=`<div class="modal modal-wide" role="dialog" aria-modal="true"><div class="modal-head"><h2>${editing?'Modifica rateizzazione':'Nuova rateizzazione'}</h2><button class="icon-btn" type="button" data-close>${icon('x',18)}</button></div><form id="payment-plan-form">${body}<div class="modal-footer"><div>${editing?`<button type="button" class="btn danger sm" id="delete-payment-plan">${icon('trash',14)} Elimina</button>`:''}</div><div class="right"><button class="btn ghost" type="button" data-close>Annulla</button><button class="btn primary" type="submit">Salva piano</button></div></div></form></div>`;
   document.body.append(modal);
+  bindFinanceToggle($('#payment-plan-form',modal),p);
   $('#payment-plan-form',modal).addEventListener('submit',async e=>{
     e.preventDefault();const fd=new FormData(e.currentTarget);
     const cents=moneyFormCents(fd.get('amount_eur'));
     const count=Number(fd.get('installment_count')),paid=Number(fd.get('paid_before')),due=String(fd.get('first_due_on'));
     if(!Number.isSafeInteger(cents)||cents<1||cents>1000000000){toast('Importo della rata non valido',true);return;}
     if(!Number.isInteger(count)||count<2||count>240||!Number.isInteger(paid)||paid<0||paid>count||!/^\d{4}-\d{2}-\d{2}$/.test(due)){toast('Controlla rate, rate già pagate e prima scadenza',true);return;}
-    const plan={title:String(fd.get('title')).trim(),schedule_type:String(fd.get('schedule_type')||'installment'),amount_cents:cents,installment_count:count,paid_before:paid,first_due_on:due,interval_months:Number(fd.get('interval_months')),owner:String(fd.get('owner')),category:String(fd.get('category')),account_id:String(fd.get('account_id')||''),note:String(fd.get('note')||''),active:Number(fd.get('active'))};
+    const plan={monitor_finance:fd.has('monitor_finance'),title:String(fd.get('title')).trim(),schedule_type:String(fd.get('schedule_type')||'installment'),amount_cents:cents,installment_count:count,paid_before:paid,first_due_on:due,interval_months:Number(fd.get('interval_months')),owner:String(fd.get('owner')),category:String(fd.get('category')),account_id:String(fd.get('account_id')||''),note:String(fd.get('note')||''),active:Number(fd.get('active'))};
     if(!plan.title){toast('Inserisci un nome per il piano',true);return;}
     const dup=(state.payment_plans||[]).find(x=>x.id!==id&&x.title.toLowerCase()===plan.title.toLowerCase()&&x.owner===plan.owner&&x.first_due_on===plan.first_due_on&&x.amount_cents===plan.amount_cents);
     if(dup){toast('Questo piano risulta già presente: modificalo invece di crearne una copia',true);return;}

@@ -5,6 +5,7 @@ function financeItems(){
  function add(table,r,type){
   if(ui.owner!=='Famiglia'&&r.owner!==ui.owner)return;
   const inv=type==='savings',plan=table==='payment_plans',single=table==='transactions';
+  if(!inv&&!financeTracked(r,type))return;
   const details=r.finance14?.type===(inv?'investment':'loan')?r.finance14:{};
   const end=plan?planDates(r).at(-1)?.date:r.end_on;
   out.push({table,r,type,inv,plan,single,details,end});
@@ -76,7 +77,7 @@ function renderFinance(){
  let html=pageHead('Finanziamenti e investimenti','Rate e PAC collegati alle scadenze esistenti. Le valutazioni non modificano i saldi.')+selectOwner()+controls;
  if(tab==='summary'){
   const delta=month.loan+month.pac-after.loan-after.pac;
-  html+='<article class="card section-spacer"><div class="card-top"><h2>Impegni programmati</h2><div class="right-actions">'+button('prev','←')+esc(formatMonth(m))+button('next','→')+'</div></div><div class="grid kpis">'+kpi('Mutui e rate',fmt(month.loan),'Importi in scadenza','credit-card')+kpi('PAC',fmt(month.pac),'Versamenti periodici','wallet')+kpi('Totale del mese',fmt(month.loan+month.pac),'Incluse le rate già pagate')+kpi(esc(formatMonth(monthShift(m,1))),fmt(after.loan+after.pac),delta?fmt(Math.abs(delta))+(delta>0?' in meno':' in più'):'Nessuna variazione')+'</div><p class="form-hint">'+(month.ending.length?'Ultima rata nel mese: '+esc(month.ending.join(', '))+'. ':'')+(month.unknown||after.unknown?'Alcuni impegni senza data o importo sono esclusi. ':'')+'Importi da scadenze, non addebiti effettivi. Le rate variabili usano l’importo indicato.</p></article>';
+  html+='<article class="card section-spacer"><div class="card-top"><h2>Impegni monitorati</h2><div class="right-actions">'+button('prev','←')+esc(formatMonth(m))+button('next','→')+'</div></div><div class="grid kpis">'+kpi('Mutui e rate',fmt(month.loan),'Importi in scadenza','credit-card')+kpi('PAC',fmt(month.pac),'Versamenti periodici','wallet')+kpi('Totale del mese',fmt(month.loan+month.pac),'Incluse le rate già pagate')+kpi(esc(formatMonth(monthShift(m,1))),fmt(after.loan+after.pac),delta?fmt(Math.abs(delta))+(delta>0?' in meno':' in più'):'Nessuna variazione')+'</div><p class="form-hint">'+(month.ending.length?'Ultima rata nel mese: '+esc(month.ending.join(', '))+'. ':'')+(month.unknown||after.unknown?'Alcuni impegni senza data o importo sono esclusi. ':'')+'Solo rate monitorate e PAC. Per tutte le scadenze consulta Pianificazione finanziaria. Le rate variabili usano l’importo indicato.</p></article>';
   for(const [inv,name,field] of [[false,'Debito residuo dichiarato','balance'],[true,'Valore degli investimenti','value']]){
    const list=items.filter(x=>x.inv===inv),known=list.filter(x=>Number.isSafeInteger(x.details[field]));
    html+='<div class="stat-line" style="flex-wrap:wrap;padding:14px 0"><span>'+name+' · '+known.length+' su '+list.length+' schede</span><strong>'+(known.length?fmt(known.reduce((s,x)=>s+x.details[field],0)):'Da compilare')+'</strong></div>';
@@ -86,7 +87,7 @@ function renderFinance(){
  for(const [inv,label] of [[false,'Mutui e finanziamenti'],[true,'Investimenti']]){
   if(tab!=='summary'&&tab!==(inv?'investment':'loan'))continue;
   const cards=items.map((x,i)=>x.inv===inv?financeCard(x,i):'').join('');
-  html+='<div class="account-section-title" style="flex-wrap:wrap"><h2>'+label+'</h2><div class="right-actions" style="flex-wrap:wrap">'+(inv?button('pac','Nuovo PAC')+button('link','Collega investimento'):button('mortgage','Nuovo mutuo')+button('plan','Nuovo piano a rate'))+'</div></div><div class="grid cols-2">'+(cards||'<div class="empty">'+(inv?'Collega un movimento di investimento o crea un PAC.':'Le scadenze di tipo Mutuo, Finanziamento e Rateizzazione compaiono qui automaticamente.')+'</div>')+'</div>';
+  html+='<div class="account-section-title" style="flex-wrap:wrap"><h2>'+label+'</h2><div class="right-actions" style="flex-wrap:wrap">'+(inv?button('pac','Nuovo PAC')+button('link','Collega investimento'):button('mortgage','Nuovo mutuo')+button('plan','Nuovo finanziamento'))+'</div></div><div class="grid cols-2">'+(cards||'<div class="empty">'+(inv?'Collega un movimento di investimento o crea un PAC.':'In Scadenze e rate, attiva «Monitora come finanziamento» sugli impegni da mostrare qui.')+'</div>')+'</div>';
  }
  return html;
 }
@@ -152,7 +153,7 @@ function financeClick(e){
  const a=b.dataset.fin,x=financeItems()[Number(b.dataset.index)];
  if(['summary','loan','investment'].includes(a)){ui.financeTab=a;render();}
  if(a==='prev'||a==='next'){ui.financeMonth=monthShift(ui.financeMonth||today.slice(0,7),a==='prev'?-1:1);render();}
- if(a==='plan')openInstallmentModal();
+ if(a==='plan')openInstallmentModal(null,'financing');
  if(a==='pac'||a==='mortgage')openModal('recurring',null,a==='pac'?'savings':'mortgage');
  if(a==='edit'&&x)x.plan?openInstallmentModal(x.r.id):openModal(x.table,x.r.id);
  if(a==='detail'&&x)financeDetails(x);
