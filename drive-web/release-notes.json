@@ -1,11 +1,9 @@
 {
-  "version": "1.3",
-  "date": "2026-12-16",
-  "changes": [
-    "Nuova sidebar desktop: compatta o estesa, gruppi espandibili, ricerca delle sezioni e preferenza memorizzata.",
-    "Nuova navigazione adattiva con scorciatoia Ctrl+K, avvisi contestuali e integrazione con tutti e quattro i temi.",
-    "Entrate ricorrenti: stipendi, pensioni, rimborsi e altre entrate, con conto di accredito.",
-    "Pianificazione finanziaria a 30, 60 e 90 giorni, 6 e 12 mesi, con saldo futuro e avvisi sui conti.",
-    "Calendario finanziario: entrate distinte dalle uscite, anche su Google Calendar."
-  ]
+ "version":"1.4",
+ "date":"2026-12-17",
+ "changes":[
+  "Google Calendar: scegli un calendario Quadra esistente anche da un nuovo dispositivo. Nessun nuovo calendario senza conferma.",
+  "Finanziamenti e investimenti: riepilogo mensile, rate in scadenza, capitale residuo e interessi.",
+  "Piano di ammortamento manuale o CSV e valutazioni dei PAC e degli investimenti, senza duplicare i movimenti."
+ ]
 }

@@ -49,6 +49,7 @@ const PAGES = [
   {id:'exercises',label:'Bilanci annuali',icon:'file-chart'},
   {id:'accounts',label:'Conti e saldi',icon:'wallet'},
   {id:'recurring',label:'Scadenze e rate',icon:'calendar-check'},
+  {id:'finance',label:'Finanziamenti e investimenti',icon:'credit-card'},
   {id:'planning',label:'Pianificazione finanziaria',icon:'chart-no-axes-combined'},
   {id:'insights',label:'Analisi',icon:'chart-pie'},
   {id:'budgets',label:'Budget',icon:'calculator'},
@@ -205,12 +206,12 @@ const SIDEBAR_PREFERENCE='quadra-sidebar-mode';
 const SIDEBAR_GROUPS=[
  {id:'home',label:'Home',pages:['overview','control']},
  {id:'management',label:'Gestione',pages:['movements','accounts','recurring']},
- {id:'planning',label:'Pianificazione',pages:['planning','budgets','goals']},
+ {id:'planning',label:'Pianificazione',pages:['planning','finance','budgets','goals']},
  {id:'analysis',label:'Analisi',pages:['exercises','insights']},
  {id:'tools',label:'Strumenti',pages:['family','file-import']},
  {id:'system',label:'Sistema',pages:['settings']}
 ];
-const SIDEBAR_TERMS={overview:'home riepilogo dashboard',control:'verifica anomalie duplicati riconciliazione',movements:'transazioni spese entrate registro',accounts:'conti saldo banca portafoglio',recurring:'calendario ricorrenze pagamenti rate stipendio',planning:'previsione liquidità saldo futuro finanziaria',budgets:'limiti spesa',goals:'risparmio obiettivi',exercises:'bilancio anno storico',insights:'grafici statistiche categorie report',family:'componenti persone intestatari', 'file-import':'importazione excel csv estratto bancario',settings:'preferenze tema backup google calendar'};
+const SIDEBAR_TERMS={finance:'mutui debito ammortamento rate interessi pac titoli',overview:'home riepilogo dashboard',control:'verifica anomalie duplicati riconciliazione',movements:'transazioni spese entrate registro',accounts:'conti saldo banca portafoglio',recurring:'calendario ricorrenze pagamenti rate stipendio',planning:'previsione liquidità saldo futuro finanziaria',budgets:'limiti spesa',goals:'risparmio obiettivi',exercises:'bilancio anno storico',insights:'grafici statistiche categorie report',family:'componenti persone intestatari', 'file-import':'importazione excel csv estratto bancario',settings:'preferenze tema backup google calendar'};
 let sidebarPreference=null,sidebarQuery='';
 const sidebarClosedGroups=new Set();
 // Standalone mode has no account guard; online must never redraw a revoked session.
@@ -321,7 +322,7 @@ function render(){
  refreshSidebarFilter();
  if(ui.page==='settings')refreshCategorySearch();
 }
-function renderPage(){switch(ui.page){case 'overview':return renderOverview();case 'control':return renderControl();case 'movements':return renderMovements();case 'exercises':return renderExercises();case 'accounts':return renderAccounts();case 'file-import':return renderImportPage();case 'recurring':return renderQuadraSchedule();case 'payments':return renderQuadraSchedule();case 'planning':return renderFinancialPlanning();case 'insights':return renderInsights();case 'budgets':return renderBudgets();case 'goals':return renderGoals();case 'family':return renderFamily();case 'settings':return renderSettings();default:return renderOverview();}}
+function renderPage(){switch(ui.page){case 'overview':return renderOverview();case 'control':return renderControl();case 'movements':return renderMovements();case 'exercises':return renderExercises();case 'accounts':return renderAccounts();case 'file-import':return renderImportPage();case 'recurring':return renderQuadraSchedule();case 'payments':return renderQuadraSchedule();case 'finance':return renderFinance();case 'planning':return renderFinancialPlanning();case 'insights':return renderInsights();case 'budgets':return renderBudgets();case 'goals':return renderGoals();case 'family':return renderFamily();case 'settings':return renderSettings();default:return renderOverview();}}
 function kpi(name,value,note,ic='wallet',tone=''){return `<div class="card kpi"><div class="kpi-name"><span>${name}</span><span class="kpi-icon">${icon(ic,15)}</span></div><div class="kpi-amt money ${tone}">${value}</div><div class="kpi-note">${note}</div></div>`;}
 function sumChart(months){
  const incoming=months.map(m=>income(m));const outgoing=months.map(m=>spend(m));const top=Math.max(1,...incoming,...outgoing)*1.18;
@@ -548,6 +549,7 @@ async function saveBackupToFolder(){
 
 function onClick(e){
  if(handleSidebarClick(e))return;
+ if(ui.page==='finance'&&financeClick(e))return;
  const ctl=e.target.closest("[data-control-expand],[data-control-transfer],[data-control-payment],[data-control-duplicate]");if(ctl){if(ctl.dataset.controlExpand){const k=ctl.dataset.controlExpand;if(controlExpanded.has(k))controlExpanded.delete(k);else controlExpanded.add(k);render();}else if(ctl.dataset.controlTransfer)void controlReconcileTransfer(ctl.dataset.controlTransfer);else if(ctl.dataset.controlPayment)void controlAssociatePayment(ctl.dataset.controlPayment);else if(ctl.dataset.controlDuplicate)void controlConfirmDuplicate(ctl.dataset.controlDuplicate);return;}
  const themeChoice=e.target.closest('[data-set-theme]');if(themeChoice){applyTheme(themeChoice.dataset.setTheme);themeChoice.closest('.modal-backdrop')?.remove();render();toast('Tema aggiornato');return;}
  const nav=e.target.closest('[data-nav]');if(nav){ui.page=nav.dataset.nav;sidebarRevealPage(ui.page);ui.pageIndex=0;location.hash=ui.page;render();window.scrollTo(0,0);return;}

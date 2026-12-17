@@ -78,3 +78,15 @@ test('entrate ricorrenti: titolo e colore distinti, importo sempre facoltativo',
  const event=projectEvents(source,settings,day,model)[0];
  assert.equal(event.colorId,'2');assert.match(event.summary,/^Entrata · Stipendio/);assert.equal(event.description,'');
 });
+
+import {listQuadraCalendars,recoverCalendar,calendarName} from './calendar-sync.mjs';
+test('due calendari omonimi: cerca anche nascosti, recupera il binding storico senza scrivere',async()=>{
+ const id='old@group.calendar.google.com',cal={id,summary:calendarName,accessRole:'owner'};
+ const found=await listQuadraCalendars(async(path,method)=>{assert.equal(method,undefined);assert.match(path,/showHidden=true/);return path.includes('pageToken=')?{items:[cal]}:{items:[{...cal,id:'new'}, {...cal,id:'private',summary:'Casa'}],nextPageToken:'x'}});
+ assert.equal(found.length,2);
+ const event={extendedProperties:{private:{quadraBinding:'existing',quadraKey:'k'}}};
+ const link=await recoverCalendar(async(path,method)=>{assert.equal(method,undefined);return path.includes('/events')?{items:[{},event]}:cal},id);
+ assert.equal(link.binding,'existing');
+ await assert.rejects(recoverCalendar(async()=>({...cal,summary:'Famiglia'}),id));
+ await assert.rejects(recoverCalendar(async path=>path.includes('/events')?{items:[event,{extendedProperties:{private:{quadraBinding:'other',quadraKey:'k'}}}]}:cal,id));
+});

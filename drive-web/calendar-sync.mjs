@@ -107,3 +107,36 @@ export async function reconcileCalendar(api,settings,desired,today,{progress=()=
   }catch(e){if(e.partial)return result(true);e.confirmed=done;e.total=desired.length;throw e;}
   return result();
 }
+
+// Discovery is read-only. Never create a calendar as a fallback for failed reads.
+export async function listQuadraCalendars(api){
+ const found=new Map();let page='';
+ do{
+  const q=new URLSearchParams({showHidden:'true',maxResults:'250',fields:'nextPageToken,items(id,summary,summaryOverride,accessRole,primary)'});
+  if(page)q.set('pageToken',page);
+  const data=await api('users/me/calendarList?'+q);
+  for(const item of data.items||[])if(item.id&&!item.primary&&item.accessRole==='owner'&&item.summary===calendarName)found.set(item.id,item);
+  page=data.nextPageToken||'';
+ }while(page);
+ return [...found.values()];
+}
+export async function recoverCalendar(api,id){
+ if(!/^[a-zA-Z0-9._+-]+@group\.calendar\.google\.com$/.test(id))throw Error('Copia l’ID calendario da Google Calendar → Impostazioni → Integra calendario.');
+ const base='calendars/'+enc(id),cal=await api(base);
+ if(cal.id!==id||cal.summary!==calendarName)throw Error('Non è il calendario dedicato di Quadra.');
+ const bindings=new Set();let page='',count=0;
+ do{
+  const q=new URLSearchParams({maxResults:'2500',fields:'nextPageToken,items(extendedProperties/private)'});
+  if(page)q.set('pageToken',page);
+  const events=await api(base+'/events?'+q);
+  for(const e of events.items||[]){
+   const p=e.extendedProperties?.private;
+   if(p?.quadraKey&&p.quadraBinding){bindings.add(p.quadraBinding);count++;}
+  }
+  page=events.nextPageToken||'';
+ }while(page);
+ const marker=/^Quadra binding: ([a-f0-9-]{36})$/.exec(cal.description||'')?.[1];
+ if(marker)bindings.add(marker);
+ if(bindings.size>1)throw Error('Più collegamenti Quadra nello stesso calendario. Nessuna modifica eseguita.');
+ return {calendarId:id,binding:[...bindings][0]||id,count};
+}
