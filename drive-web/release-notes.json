@@ -1,8 +1,9 @@
 {
- "version":"1.4.1",
- "date":"2026-12-17",
- "changes":[
-  "Nuova opzione «Monitora come finanziamento» per rate, mutui e finanziamenti.",
-  "Le rateizzazioni semplici restano nelle scadenze, nelle previsioni e in Google Calendar, ma non nel riepilogo dei finanziamenti."
- ]
+  "version": "1.4.2",
+  "date": "2026-12-18",
+  "changes": [
+    "Impostazioni organizzate per sezione, con menu laterale su desktop e pannelli espandibili su mobile.",
+    "Backup e ripristino in base al tipo di archivio, comandi di sicurezza separati.",
+    "Informazioni su Quadra: versione in uso, verifica aggiornamenti e storico delle novità."
+  ]
 }

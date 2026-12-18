@@ -37,7 +37,7 @@
     }
     if(!event.target.closest('[data-recovery-local]'))return;
     const modal=document.createElement('div');modal.className='modal-backdrop';
-    modal.innerHTML='<div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="Copie di recupero"><div class="modal-head"><h2>Copie di recupero</h2><button type="button" class="btn" data-recovery-close>Chiudi</button></div><p>Esporta una copia e ripristinala dalle Impostazioni dopo aver controllato i dati.</p><div data-recovery-items></div></div>';
+    modal.innerHTML='<div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="Copie di recupero"><div class="modal-head"><h2>Copie di recupero</h2><button type="button" class="btn" data-recovery-close>Chiudi</button></div><p>'+(window.QuadraCloudPilot?'Esporta le copie locali disponibili. Il ripristino diretto nello spazio familiare cloud non è disponibile.':'Esporta una copia e verifica i dati prima del ripristino nelle Impostazioni.')+'</p><div data-recovery-items></div></div>';
     modal.querySelector('[data-recovery-close]').onclick=()=>modal.remove();document.body.append(modal);
     const list=modal.querySelector('[data-recovery-items]');
     try{

@@ -119,10 +119,33 @@ export function installPwaUpdates({workerUrl,scope,root,canApply=()=>true,onUnlo
     // and use the explicit reload action when ready.
     if(wasControlled){needsReload=true;error='';render();}
   });
+  let lastSuccess=0;
+  async function manualCheck(){
+    if(!navigator.onLine)return {message:'Sei offline. Riprova quando sei connesso.'};
+    if(!registration)return {message:'Servizio aggiornamenti non pronto. Riprova tra poco.'};
+    if(checking)return {message:'Verifica già in corso. Riprova tra poco.'};
+    checking=true;lastCheck=Date.now();
+    try{
+      await registration.update();
+      lastSuccess=Date.now();
+      const worker=registration.installing;
+      if(worker&&!['installed','activated','redundant'].includes(worker.state)){
+        await new Promise(resolve=>{
+          const finish=()=>{clearTimeout(timer);worker.removeEventListener('statechange',changed);resolve();};
+          const changed=()=>{if(['installed','activated','redundant'].includes(worker.state))finish();};
+          const timer=setTimeout(finish,12000);worker.addEventListener('statechange',changed);changed();
+        });
+      }
+      const result=await readWorkerRelease(registration.waiting||registration.installing||registration.active);
+      if(available())dismissed=false;
+      return {at:lastSuccess,version:result?.version,message:available()?'Aggiornamento pronto.':registration.installing?'Download in corso.':worker?.state==='redundant'?'Installazione non riuscita. Riprova.':result?'Nessun aggiornamento disponibile.':'Versione non verificabile. Riprova.'};
+    }catch{return {message:'Verifica non riuscita. Controlla la connessione e riprova.'};}
+    finally{checking=false;render();}
+  }
   async function check(force=false){
     if(!registration||checking||(!force&&Date.now()-lastCheck<15000)||!navigator.onLine)return;
     checking=true;lastCheck=Date.now();
-    try{await registration.update();}catch(_){}finally{checking=false;render();}
+    try{await registration.update();lastSuccess=Date.now();}catch(_){}finally{checking=false;render();}
   }
   sw.register(workerUrl,{scope,updateViaCache:'none'}).then(reg=>{
     registration=reg;
@@ -138,5 +161,5 @@ export function installPwaUpdates({workerUrl,scope,root,canApply=()=>true,onUnlo
     setInterval(()=>{if(document.visibilityState==='visible')void check(true);},intervalMs);
     void check(true);
   }).catch(()=>{});
-  return {render,check,get applying(){return applying;}};
+  return {render,check,manualCheck,get lastSuccess(){return lastSuccess;},get applying(){return applying;}};
 }

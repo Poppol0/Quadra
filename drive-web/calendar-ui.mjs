@@ -170,5 +170,5 @@ export function installCalendar({namespace,clientId,guard,snapshot,prepare,model
     }else if(prefs.enabled){await renew();}
     if((prefs.auto||queue.pending)&&prefs.enabled&&!queue.paused)void run();
   }
-  return {start,panelHtml,get status(){return status;},toolbarHtml:()=>'<a class="btn ghost" href="#settings">Google Calendar: '+(valid()?'collegato':'configura sincronizzazione')+'</a>',get busy(){return busy;}};
+  return {start,panelHtml,get status(){return status;},toolbarHtml:()=>'<a class="btn ghost" href="#settings" data-settings-calendar>Google Calendar: '+(valid()?'collegato':'configura sincronizzazione')+'</a>',get busy(){return busy;}};
 }

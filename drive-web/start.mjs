@@ -21,6 +21,7 @@ import {Drive} from './drive.mjs';
 import {readDraft,writeDraft,driveArchiveAction,localArchiveAction,activeMembers,rememberedMember,profileKey,stepProgress} from './onboarding-flow.mjs';
 import {createLongDriveClient} from './long-drive.mjs';
 import {cachedArchiveExists} from './resume.mjs';
+import {installSettings} from './settings-layout.mjs';
 import {renderAccountPanel} from './account-panel.mjs';
 import {readDriveSession,saveDriveSession,removeDriveSession,clearDriveSessions,resumeAction} from './tab-session.mjs';
 import {googleMode,googleAuthConfig,authError,PRODUCTION_HOST} from './auth-flow.mjs';
@@ -1141,6 +1142,7 @@ function installControls(user,s){
   window.QuadraLocalFolder={...window.QuadraLocalFolder,persist:async()=>{schedule();},controls:()=>renderAccountPanel(user,s,statusText,activeProfile,cloudSession,cloudBackupView,cloudFilesView,resetOwner)};
   window.QuadraAccountStorage=()=>({data_dir:s.mode==='cloud'?'Firestore / spazio familiare':s.mode==='drive'?'Google Drive / '+s.data.name+' (copia locale su questo dispositivo)':s.mode==='folder'?s.dataName+' (copia locale nel browser)':'Archivio privato del browser',backup_dir:s.mode==='drive'?'Google Drive / '+s.backup.name:s.mode==='folder'?s.backupName:'Download sul dispositivo',directory_picker_available:false,data_dir_locked:true});
   window.QuadraDriveBackup=s.mode==='drive'?()=>serial(async()=>{check();const file=await engine.backup();setStatus('Backup Drive verificato: '+file.name);return file.name;}):s.mode==='folder'?()=>serial(async()=>{check();const name=await folderEngine.snapshot('backup');setStatus('Backup verificato: '+name);return name;}):null;
+  window.QuadraSettings=installSettings(root,s.mode,pwaUpdates,callbackResult==='calendar-linked'?'alerts':callbackResult?'data':'account');
   statusObserver.observe(root,{childList:true,subtree:true});
   document.addEventListener('click',async e=>{
     const el=e.target.closest('button');if(!el||handlingAccount||pwaUpdates?.applying)return;

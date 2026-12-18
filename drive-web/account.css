@@ -123,3 +123,34 @@ button[aria-busy="true"]::before{content:"";display:inline-block;flex:none;width
 .cloud-history-row p{margin:0;font-size:12px;line-height:1.55}
 
 .quadra-release-notes{margin:10px 0;padding:13px 15px;border:1px solid var(--border);border-radius:12px;background:var(--panel2)}.quadra-release-notes strong{display:block;color:var(--text);margin-bottom:7px}.quadra-release-notes ul{margin:0;padding-left:19px;color:var(--sub);font-size:13px;line-height:1.55}.quadra-release-notes li+li{margin-top:5px}.quadra-release-notes [hidden]{display:none!important}
+
+/* Account settings: a single set of controls shared by desktop and mobile. */
+[data-settings-layout]{display:grid;grid-template-columns:clamp(208px,22%,275px) minmax(0,1fr);grid-template-rows:repeat(10,auto);align-items:start;gap:4px 22px;position:relative;min-width:0}
+[data-settings-open]{display:flex;align-items:center;justify-content:space-between;gap:8px;grid-column:1;grid-row:var(--settings-row);min-height:44px;background:transparent;color:var(--sub);padding:11px 13px;font:inherit;font-weight:550;font-size:14px;text-align:left;border:1px solid transparent;border-radius:12px;cursor:pointer;scroll-margin-top:85px}
+[data-settings-open]:hover{color:var(--text);background:var(--panel2)}
+[data-settings-open]::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);flex:none}
+[data-settings-open][aria-expanded=true]{background:var(--panel2);border-color:var(--border2);color:var(--accent)}
+[data-settings-open=security]{color:var(--rose)}
+[data-settings-layout] [hidden]{display:none!important}
+.settings-pane{min-width:0;grid-column:2;grid-row:1 / span 11;display:grid;gap:16px;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
+.settings-pane>.card{margin:0;min-width:0}
+.settings-pane .account-settings-section:first-child{margin-top:0;border-top:0;padding-top:0}
+.settings-pane .account-settings-actions{margin-top:16px;flex-wrap:wrap}
+.settings-pane .btn{max-width:100%;height:auto;white-space:normal}
+.settings-pane .account-settings-mode{margin-top:12px}
+#settings-panel-about details{padding:14px 0;border-bottom:1px solid var(--border)}
+#settings-panel-about summary{cursor:pointer;font-weight:600}
+#settings-panel-about li{margin:8px 0;color:var(--sub)}
+#settings-panel-about ul{padding-left:20px}
+#settings-panel-security .card{border-color:var(--border2)}
+#settings-panel-security [data-account-device-reset]{color:var(--rose)}
+@media(min-width:761px){[data-settings-layout]{grid-template-rows:repeat(10,48px) auto}}
+@media(max-width:760px){
+ [data-settings-layout]{display:flex;flex-direction:column;align-items:stretch;gap:7px}
+ [data-settings-open]{min-height:50px;background:var(--panel);border-color:var(--border);width:100%;padding:13px 15px}
+ [data-settings-open]::after{transform:rotate(45deg)}
+ [data-settings-open][aria-expanded=true]::after{transform:rotate(225deg)}
+ .settings-pane{margin:0 0 12px;gap:10px}
+ .settings-pane .btn{min-height:44px}
+ .settings-pane .account-settings-identity,.settings-pane .account-settings-folders{grid-template-columns:minmax(0,1fr)}
+}
