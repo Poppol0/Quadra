@@ -2,10 +2,11 @@ import release from './release-notes.json' with {type:'json'};
 
 const sections=[
  ['account','Account e famiglia'],['data','Dati e sincronizzazione'],['categories','Categorie'],
- ['alerts','Notifiche e calendario'],['backup','Backup e recupero'],['export','Esportazione'],
+ ['alerts','Notifiche e calendario'],['backup','Backup e recupero'],['export','Importazione e Esportazione'],
  ['theme','Aspetto'],['advanced','Avanzate'],['about','Informazioni su Quadra'],['security','Zona di sicurezza']
 ];
 const history=[
+ ['1.4.2','Impostazioni organizzate per sezione, backup per tipo di archivio e verifica aggiornamenti.'],
  ['1.4.1','Monitoraggio facoltativo di mutui, finanziamenti e rateizzazioni.'],
  ['1.4','Finanziamenti, ammortamenti e investimenti. Scelta del calendario Google esistente.'],
  ['1.3','Barra laterale adattiva e ricerca delle sezioni.'],
@@ -37,6 +38,7 @@ export function installSettings(root,mode,updates,initial='account'){
   set('last',stamp(updates?.lastSuccess));
  }
  root.addEventListener('click',async e=>{
+  if(e.target.closest('[data-settings-transfer]'))selected='export';
   if(e.target.closest('[data-settings-calendar]'))selected='alerts';
   const box=current();if(!box||!box.contains(e.target))return;
   const btn=e.target.closest('[data-settings-open]');
@@ -54,7 +56,7 @@ export function installSettings(root,mode,updates,initial='account'){
   finally{check.disabled=false;updateStatus();}
  });
  media?.addEventListener?.('change',()=>{if(current())paint(current());});
- return function layout(html){
+ return function layout(html,theme='dark',names={dark:'Night green',light:'Bright Light',oat:'Oat Milk',midnight:'Midnight black'}){
   const tpl=document.createElement('template');tpl.innerHTML=html;
   const q=selector=>tpl.content.querySelector(selector);
   const el=sel=>q(sel)?.outerHTML||'';
@@ -77,11 +79,17 @@ export function installSettings(root,mode,updates,initial='account'){
   alerts.querySelector('.explain').textContent='Quadra controlla le scadenze quando apri l’app. Per i promemoria ad app chiusa, configura le notifiche in Google Calendar.';
   content.alerts=alerts.outerHTML+el('.qcal-card');
   content.backup=card('Backup completo ZIP','<p class="explain">Archivio, foto e PDF. Scarica una copia indipendente sul dispositivo.</p>'+buttons(el('[data-action="export-zip"]')+driveBackup+(folder?el('[data-action="save-backup-folder"]').replace('Salva backup','Salva ZIP nella cartella backup'):'')+el('[data-recovery-local]'))+group('[data-cloud-backup-status]'));
-  content.export=card('Esportazione','<p class="explain">CSV per analizzare i movimenti. JSON per i dati dell’archivio, senza i file allegati.</p>'+buttons(el('[data-action="export-csv"]')+el('[data-action="export"]'))+el('.backup-actions + .card-foot'));
-  content.theme=el('.settings-final-row');
+  content.export=card('Importazione','<p class="explain">Carica i movimenti da un estratto conto e controlla l’anteprima prima di confermare.</p>'+buttons('<button type="button" class="btn primary" data-nav="file-import">Importa Excel / CSV</button>'))+card('Esportazione','<p class="explain">CSV per analizzare i movimenti. JSON per i dati dell’archivio, senza i file allegati.</p>'+buttons(el('[data-action="export-csv"]')+el('[data-action="export"]'))+el('.backup-actions + .card-foot'));
+  content.theme=card('Aspetto','<p class="explain">Seleziona un tema per applicarlo subito su questo dispositivo.</p><div class="q-theme-grid">'+
+    ['dark','light','oat','midnight'].map(key=>'<button type="button" class="q-theme" data-set-theme="'+key+'" aria-pressed="'+(key===theme)+'">'+
+      '<span class="q-theme-preview" aria-hidden="true"><span class="q-theme-nav"><i></i><i></i><i></i></span><span class="q-theme-graph"><i></i><i></i><i></i><i></i><i></i><i></i></span></span>'+
+      '<span class="q-theme-name">'+escape(names[key])+'<span aria-hidden="true">'+(key===theme?'✓':'')+'</span></span></button>').join('')+'</div>');
   const merge=q('#seed-file').closest('article');
-  merge.querySelector('.explain').textContent='Aggiunge dati mancanti, inclusi conti ed estratti. Non sostituisce le voci con lo stesso ID. Sono ammessi solo JSON senza allegati o PDF. Prima di procedere, scarica un backup ZIP.';
-  content.advanced=card('Cambia archivio','<p class="explain">Scegli un altro archivio per questo dispositivo.</p>'+buttons(action('config')))+merge.outerHTML;
+  const picker=merge.querySelector('.styled-file-picker')?.outerHTML||el('#seed-file');
+  content.advanced=card('Cambia archivio','<p class="explain">Scegli un altro archivio per questo dispositivo.</p>'+buttons(action('config')))+
+    card('Unisci dati da un JSON','<p class="explain">Aggiunge solo le voci mancanti, senza sostituire quelle con lo stesso ID. Usa un JSON senza allegati o PDF.</p>'+
+      '<div class="q-merge">'+picker+'<button type="button" data-action="import" class="btn primary">Unisci JSON</button></div>'+
+      '<p class="form-hint" id="import-status" role="status">Prima di procedere, scarica una copia ZIP da Backup e recupero.</p>');
   content.about=card('Quadra '+escape(release.version),'<p class="subheading">Versione in uso · pubblicata il '+release.date.split('-').reverse().join('/')+'</p><p class="explain">Ultima versione rilevata: <strong data-settings-latest>'+escape(result?.version||'Da verificare')+'</strong><br>Ultimo controllo riuscito: <span data-settings-last>'+stamp(updates?.lastSuccess)+'</span></p><button class="btn primary" type="button" data-settings-check>Verifica aggiornamenti</button><p class="form-hint" data-settings-status role="status">'+escape(result?.message||'')+'</p><aside class="quadra-home-update" data-quadra-update-slot hidden></aside>'+el('.account-settings-legal'))+
    card('Novità delle versioni','<details open><summary>Quadra '+escape(release.version)+'</summary><ul>'+release.changes.map(x=>'<li>'+escape(x)+'</li>').join('')+'</ul></details>'+history.map(([v,n])=>'<details><summary>Quadra '+v+'</summary><p class="explain">'+n+'</p></details>').join(''));
   content.security=(cloud?'':article('#restore-file'))+(reset?card('Riconfigura il dispositivo','<p class="explain">Solo il proprietario può ripetere l’accesso e la scelta dell’archivio. I dati, gli inviti e i backup non vengono cancellati.</p>'+buttons(reset.replace('Riparti da zero','Ripeti configurazione'))):'');

@@ -1,9 +1,8 @@
 {
-  "version": "1.4.2",
+  "version": "1.4.3",
   "date": "2026-12-18",
   "changes": [
-    "Impostazioni organizzate per sezione, con menu laterale su desktop e pannelli espandibili su mobile.",
-    "Backup e ripristino in base al tipo di archivio, comandi di sicurezza separati.",
-    "Informazioni su Quadra: versione in uso, verifica aggiornamenti e storico delle novità."
+    "Famiglia si trova in Gestione, sopra Conti e saldi. Importa Excel / CSV si apre da Impostazioni → Importazione e Esportazione.",
+    "Unione JSON più compatta in Avanzate e quattro anteprime selezionabili in Aspetto."
   ]
 }

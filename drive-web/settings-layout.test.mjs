@@ -22,6 +22,11 @@ test('settings preserve controls, restrict cloud restore and isolate the selecte
   assert.equal(count('[data-account-cloud-backup-now]'),mode==='cloud'?1:0);
   assert.equal(count('[data-action="export-zip"]'),1);
   assert.equal(count('[data-recovery-local]'),1);
+  assert.equal(count('#settings-panel-theme [data-set-theme]'),4);
+  assert.equal(count('#settings-panel-theme [aria-pressed="true"]'),1);
+  assert.equal(count('#settings-panel-export [data-nav="file-import"]'),1);
+  assert.equal(count('#settings-panel-advanced .q-merge #seed-file'),1);
+  assert.equal(count('#settings-panel-advanced .upload-zone'),0);
   const file=host.querySelector('#seed-file');
   host.querySelector('[data-settings-open="about"]').click();
   assert.equal(count('.settings-pane:not([hidden])'),1);
