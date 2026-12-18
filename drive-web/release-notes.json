@@ -1,8 +1,8 @@
 {
-  "version": "1.4.3",
+  "version": "1.4.4",
   "date": "2026-12-18",
   "changes": [
-    "Famiglia si trova in Gestione, sopra Conti e saldi. Importa Excel / CSV si apre da Impostazioni → Importazione e Esportazione.",
-    "Unione JSON più compatta in Avanzate e quattro anteprime selezionabili in Aspetto."
+    "Nuovo percorso di accesso e configurazione in quattro passaggi, con indicatore laterale su desktop e compatto su mobile.",
+    "Scelta dell’archivio e dei profili più leggibile, azioni principali in evidenza e numero di versione aggiornato automaticamente."
   ]
 }
