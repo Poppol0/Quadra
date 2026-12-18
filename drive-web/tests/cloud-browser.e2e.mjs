@@ -78,6 +78,13 @@ const origin='http://127.0.0.1:'+server.address().port;
 let browser,owner,member;
 const mockDrive=new MockDrive();
 const waitUntil=async(predicate,label)=>{const end=Date.now()+45000;do{if(await predicate())return;await new Promise(r=>setTimeout(r,200));}while(Date.now()<end);assert.fail(label);};
+async function openSettings(page,section){
+ await page.evaluate(()=>{location.hash='settings';});
+ const button=page.locator('[data-settings-open="'+section+'"]');
+ await button.waitFor({state:'visible'});
+ if(await button.getAttribute('aria-expanded')!=='true')await button.click();
+ await page.locator('#settings-panel-'+section).waitFor({state:'visible'});
+}
 async function session(email){
  const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:1000}});
  // Prevent any request to real Firebase or Google accounts during the test.
@@ -202,7 +209,7 @@ try{
    return !!base?.state.accounts.some(x=>x.label==='Conto prova'&&x.opening_on==='2026-12-01'&&x.opening_cents===213122);
  }),'Recorded opening balance not synchronized');
  console.log('PASS: Italian thousands grouping and mid-period initial balance shown correctly');
- await owner.evaluate(()=>{location.hash='settings';});
+ await openSettings(owner,'account');
  await owner.locator('[data-account-family-access]').click();
  const form=owner.locator('.modal-backdrop form');
  await form.locator('input[name=email]').fill(memberEmail);
@@ -243,15 +250,15 @@ try{
  await waitSynced(owner,{id:tx.id,cents:1250});
  console.log('PASS: automatic member-to-owner update');
  // Exercise the real settings UI and storage API against the test Drive.
- await owner.evaluate(()=>{location.hash='settings';});
+ await openSettings(owner,'data');
  await owner.locator('[data-account-cloud-files-connect]').click();
  await owner.getByRole('button',{name:'Crea cartella',exact:true}).click();
  await owner.locator('[data-cloud-files-status]').getByText('Condivisioni Drive verificate: 1 collaboratori.',{exact:true}).waitFor();
  const shared=[...mockDrive.files.values()].find(f=>f.name==='Quadra - Allegati cloud');
  assert.ok(shared&&shared.permissions.some(p=>p.emailAddress===memberEmail&&p.role==='writer'));
- await member.evaluate(()=>{location.hash='settings';});
+ await openSettings(member,'data');
  await member.locator('[data-account-cloud-files-connect]').click();
- await member.locator('[data-cloud-files-status]').getByText('Drive allegati collegato.',{exact:true}).waitFor();
+ await member.locator('[data-cloud-files-status]').getByText(/^Drive allegati collegato[.](?: Cartella memorizzata[.].*)?$/).waitFor();
  const pdf='%PDF-1.4 fake receipt bytes, unchanged';
  const upload=await member.evaluate(async({id,pdf})=>{
    await window.QuadraBrowser.load();
@@ -275,6 +282,7 @@ try{
  },ref.id);
  assert.deepEqual(exported,{text:pdf,storage:null});
  console.log('PASS: encrypted upload, reference-only sync, cross-account download and verified portable ZIP');
+ await openSettings(owner,'backup');
  await owner.locator('[data-account-cloud-backup-connect]').click();
  await owner.getByRole('button',{name:'Crea cartella privata',exact:true}).click();
  await waitUntil(async()=> (await owner.locator('[data-cloud-backup-status]').textContent()).startsWith('Backup verificato:'),'Automatic backup not verified');
@@ -289,6 +297,7 @@ try{
  assert.equal(backups().length,2);
  const backup=JSON.parse(backups().find(f=>f.appProperties.quadraKind==='auto').bytes.toString());
  assert.equal(backup.transactions.find(t=>t.id===tx.id).attachments[0].drive_file_id,ref.drive_file_id);
+ await openSettings(owner,'data');
  await owner.locator('[data-account-sync]').click();
  await waitUntil(async()=>!(await owner.locator('[data-account-sync]').getAttribute('aria-busy')==='true'),'Sync not finished');
  assert.equal(backups().filter(f=>f.appProperties.quadraKind==='auto').length,1);
@@ -301,6 +310,7 @@ try{
  // manually syncing or changing any accounting records after revocation.
  await member.locator('.desktop-add[data-action=add-tx]').click();
  await member.locator('#record-form').waitFor({state:'visible'});
+ await openSettings(owner,'account');
  await owner.locator('[data-account-family-access]').click();
  await owner.getByRole('button',{name:'Revoca accesso',exact:true}).click();
  await owner.getByRole('button',{name:'Conferma',exact:true}).click();
@@ -336,22 +346,23 @@ try{
  await waitSynced(member,{id:tx.id,missing:true});
  assert.equal(await member.evaluate(()=>window.QuadraAccountGuard()),true);
  assert.equal(await member.evaluate(()=>window.QuadraActiveMemberId),memberState.members.find(m=>m.name==='Collaboratore Test').id);
+ await openSettings(owner,'data');
  await owner.locator('[data-account-cloud-files-share]').click();
  await owner.locator('[data-cloud-files-status]').getByText('Condivisioni Drive verificate: 1 collaboratori.',{exact:true}).waitFor();
  assert.ok(shared.permissions.some(p=>p.emailAddress===memberEmail&&p.role==='writer'));
- await member.evaluate(()=>{location.hash='settings';});
+ await openSettings(member,'data');
  await member.locator('[data-account-cloud-files-connect]').click();
- await member.locator('[data-cloud-files-status]').getByText('Drive allegati collegato.',{exact:true}).waitFor();
+ await member.locator('[data-cloud-files-status]').getByText(/^Drive allegati collegato[.](?: Cartella memorizzata[.].*)?$/).waitFor();
  console.log('PASS: new invitation after revocation, preserved archive and restored Drive sharing');
  // Restart setup without deleting any local or cloud data.
  await owner.evaluate(()=>{localStorage.setItem('unrelated-fixture','keep');localStorage.setItem('quadra-theme','dark');});
  const beforeReset=await current(member),ownerBefore=await current(owner);
  const databasesBefore=await owner.evaluate(async()=> (await indexedDB.databases()).map(x=>x.name).filter(x=>x?.startsWith('quadra-account-')).sort());
  assert.ok(databasesBefore.length);
- await member.evaluate(()=>{location.hash='settings';});
+ await openSettings(member,'advanced');
  await member.locator('[data-account-config]').waitFor();
  assert.equal(await member.locator('[data-account-device-reset]').count(),0,'Collaborator must not see owner reset');
- await owner.evaluate(()=>{location.hash='settings';});
+ await openSettings(owner,'security');
  const restart=owner.locator('[data-account-device-reset]');
  await restart.waitFor({state:'visible'});
  await restart.click();
@@ -379,7 +390,7 @@ try{
  await owner.locator('[data-account-drive]').waitFor();
  assert.deepEqual((await current(owner)).state,ownerBefore.state);
  assert.deepEqual((await current(member)).state,beforeReset.state);
- await owner.evaluate(()=>{location.hash='settings';});
+ await openSettings(owner,'account');
  await owner.locator('[data-account-family-access]').click();
  await owner.locator('[data-cloud-members]').getByText(memberEmail,{exact:false}).waitFor({state:'visible'});
  await owner.locator('[data-cloud-close]').click();
@@ -389,6 +400,7 @@ try{
  // after the sharing problem is resolved, while history remains a warning.
  shared.trashed=true;
  mockDrive.nextShareError='insufficientFilePermissions';
+ await openSettings(owner,'data');
  await owner.locator('[data-account-cloud-files-connect]').click();
  await owner.getByRole('button',{name:'Crea cartella',exact:true}).click();
  const replacementConfirm=owner.getByRole('dialog',{name:'Cambiare cartella allegati?',exact:true});
@@ -398,20 +410,24 @@ try{
  assert.ok(!(await owner.locator('[data-cloud-files-status]').innerText()).includes('private fixture detail'));
  // A failed sharing operation must not invalidate an independent private
  // backup folder, and the same verified owner session may reconnect it.
+ await openSettings(owner,'backup');
  await owner.locator('[data-cloud-backup-status]').getByText(/Drive privato collegato|Backup verificato:/).waitFor();
  assert.equal(backupFolder.permissions.length,1);
  assert.equal(backups().filter(f=>f.appProperties.quadraKind==='auto').length,1);
  const replacement=[...mockDrive.files.values()].find(x=>x.name==='Quadra - Allegati cloud - Famiglia collaudo');
  assert.ok(replacement&&!replacement.trashed);
+ await openSettings(owner,'data');
  await owner.locator('[data-account-cloud-files-share]').click();
  await owner.locator('[data-cloud-files-status]').getByText('Condivisioni Drive verificate: 1 collaboratori.',{exact:true}).waitFor();
  assert.ok(replacement.permissions.some(p=>p.emailAddress===memberEmail&&p.role==='writer'));
  const manualCount=backups().filter(f=>f.appProperties.quadraKind==='manual').length;
+ await openSettings(owner,'backup');
  await owner.locator('[data-account-cloud-backup-now]').click();
  await waitUntil(()=>backups().filter(f=>f.appProperties.quadraKind==='manual').length===manualCount+1,'Manual backup after reusing attachment authorization not created');
  await waitUntil(async()=> (await owner.locator('[data-cloud-backup-status]').textContent()).includes('-manuale-'),'Reconnected backup not verified');
  assert.equal(backups().filter(f=>f.appProperties.quadraKind==='auto').length,1);
  console.log('PASS: private backup reconnects using verified owner authorization even when attachment sharing is refused');
+ await openSettings(owner,'data');
  await owner.locator('[data-account-cloud-files-history]').click();
  const oldFolders=owner.getByRole('dialog',{name:'Cartelle allegati precedenti'});
  await oldFolders.getByRole('button',{name:'Verifica accessi precedenti'}).click();

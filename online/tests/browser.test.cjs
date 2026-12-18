@@ -7,6 +7,7 @@ const { IDBFactory } = require('fake-indexeddb');
 const fflate = require('fflate');
 const XLSX = require('xlsx');
 const seed = () => JSON.parse(fs.readFileSync('../desktop/assets/templates/archivio_iniziale.json'));
+const movement = id => ({ id, kind:'expense', occurred_on:'2026-12-01', amount_cents:120, attachments:[] });
 function session(indexedDB = new IDBFactory()) {
   const context = vm.createContext({ Blob, Response, Headers, URL, URLSearchParams, TextDecoder, TextEncoder,
     Uint8Array, crypto: webcrypto, indexedDB, fflate, XLSX, setTimeout, queueMicrotask,
@@ -25,7 +26,7 @@ test('stale tab cannot overwrite archive or upload documents', async () => {
   const db = new IDBFactory(), a = session(db), b = session(db);
   const state = (await api(a, '/api/state')).value;
   await api(b, '/api/state');
-  state.transactions.push({ id: 'tx', attachments: [], amount_cents: 120 });
+  state.transactions.push(movement('tx'));
   assert.equal((await api(a,'/api/state','PUT',JSON.stringify(state))).status,200);
   assert.equal((await api(b,'/api/state','PUT',JSON.stringify(seed()))).status,409);
   const blob = new Blob(['%PDF-1.4\nexample'], { type: 'application/pdf' });
@@ -34,8 +35,8 @@ test('stale tab cannot overwrite archive or upload documents', async () => {
 });
 test('PDF upload, ZIP roundtrip, checksum rejection and delete persist atomically', async () => {
   const ctx = session(), state = (await api(ctx,'/api/state')).value;
-  state.transactions.push({ id: 'tx', attachments: [] });
-  await api(ctx,'/api/state','PUT',JSON.stringify(state));
+  state.transactions.push(movement('tx'));
+  assert.equal((await api(ctx,'/api/state','PUT',JSON.stringify(state))).status,200);
   const blob = new Blob(['%PDF-1.4\nexample'], { type: 'application/pdf' });
   const result = await api(ctx,'/api/transactions/tx/attachments','POST',blob, { 'X-Quadra-Filename': 'ricevuta.pdf' });
   assert.equal(result.status,200);
@@ -54,7 +55,7 @@ test('PDF upload, ZIP roundtrip, checksum rejection and delete persist atomicall
 });
 test('restore requires confirmation and preserves the previous full archive', async () => {
   const ctx = session(); await api(ctx,'/api/state');
-  const state = seed(); state.transactions.push({ id: 'imported' });
+  const state = seed(); state.transactions.push(movement('imported'));
   const blob = new Blob([JSON.stringify(state)]);
   const headers = { 'X-Quadra-Filename': 'backup.json' };
   assert.equal((await api(ctx,'/api/archives/restore','POST',blob,headers)).status,409);
@@ -98,7 +99,7 @@ test('Drive detects divergent heads and never chooses last-writer-wins', () => {
   assert.equal(plan({head:'old',hash:'same'},'same',[{id:'old'}]),'idle');
   assert.equal(plan(null,'local',[{id:'branch-a'},{id:'branch-b'}]),'conflict');
 });
-test('Drive uploads only on explicit sync; local saves do not make network calls', async () => {
+for (const concurrent of [false,true]) test(concurrent ? 'Drive preserves independent legacy ZIP during concurrent creation' : 'Drive uploads only on explicit sync; local saves do not make network calls', async () => {
   const ctx = session(); await api(ctx,'/api/state');
   const values = { 'quadra-drive-settings-v1': JSON.stringify({clientId:'test.apps.googleusercontent.com',workspace:'family'}) };
   ctx.localStorage = { getItem: key => values[key], setItem: (key,value) => { values[key] = value; } };
@@ -126,14 +127,14 @@ test('Drive uploads only on explicit sync; local saves do not make network calls
       return new Response('',{headers:{Location:'https://www.googleapis.com/session'}});
     }
     if (String(url).includes('/session')) {
-      legacy = {id:'old-zip',name:'Quadra_2026-11-27.zip',appProperties:{quadraWorkspace:ctx.QuadraGoogleConfig.workspace,quadraParents:'[]'}};
+      if (concurrent) legacy = {id:'old-zip',name:'Quadra_2026-11-27.zip',appProperties:{quadraWorkspace:ctx.QuadraGoogleConfig.workspace,quadraParents:'[]'}};
       return new Response(JSON.stringify({id:'head-1',version:'1'}));
     }
     if (String(url).endsWith('/files/old-zip') && options.method === 'PATCH') {
       assert.deepEqual(JSON.parse(options.body),{trashed:true}); legacyTrashed=true; return new Response('{}');
     }
     if (String(url).includes('/files/head-1?alt=media')) return new Response('previous backup');
-    if (String(url).includes('/files/head-1?fields=')) return missingArchive ? new Response('',{status:404}) : new Response(JSON.stringify({id:'head-1',version:snapshots[0].version,etag:'"version-1"'}));
+    if (String(url).includes('/files/head-1?fields=')) return missingArchive ? new Response('',{status:404}) : new Response(JSON.stringify({...snapshots[0],etag:'"version-1"'}));
     const unrelated = legacy ? [
       {id:'personal-zip',name:'Documenti.zip'},
       {id:'same-name',name:'Quadra.zip'},
@@ -147,12 +148,19 @@ test('Drive uploads only on explicit sync; local saves do not make network calls
   state.source = 'local edit';
   await api(ctx,'/api/state','PUT',JSON.stringify(state));
   assert.equal(calls.length,0);
+  if (concurrent) {
+    await assert.rejects(ctx.QuadraDrive.sync(true),/Modifiche simultanee/);
+    assert.ok(legacy);
+    assert.equal(legacyTrashed,false);
+    assert.equal(calls.some(({options})=>['PATCH','DELETE'].includes(options.method)),false);
+    return;
+  }
   await ctx.QuadraDrive.sync(true);
   assert.ok(ctx.QuadraDrive.controls().includes('Sincronizza'));
   assert.equal(calls.filter(call => call.options.method === 'POST').length,1);
-  assert.equal(legacyTrashed,true);
+  assert.equal(legacyTrashed,false);
   assert.equal(calls.some(call => call.options.method === 'DELETE'),false);
-  assert.equal(calls.filter(call => call.options.method === 'PATCH').every(call => String(call.url).endsWith('/files/old-zip')),true);
+  assert.equal(calls.some(call => call.options.method === 'PATCH'),false);
   const count = calls.length;
   state.source = 'another local edit';
   await api(ctx,'/api/state','PUT',JSON.stringify(state));
@@ -209,15 +217,15 @@ test('linked folder gets an independent ZIP after each local save without Google
         if (disk) return {getFile:async () => disk};
         const error = new Error('missing'); error.name='NotFoundError'; throw error;
       }
-      return {createWritable:async () => ({write:async blob => {disk=blob;writes++;},close:async () => {},abort:async () => {}})};
+      return {getFile:async () => disk,createWritable:async () => ({write:async blob => {disk=blob;writes++;},close:async () => {},abort:async () => {}})};
     }};
   ctx.document = folderDOM.window.document;
   ctx.navigator = {};
   ctx.showDirectoryPicker = async () => handle;
-  let savedHandle;
+  const storage=new Map();
   ctx.QuadraBrowser.access = async (mode,action) => {
     let value;
-    action({get:() => ({set onsuccess(callback) {callback({target:{result:savedHandle}});}}),put(value) {savedHandle=value;}},result => {value=result;});
+    action({get:key => ({set onsuccess(callback) {callback({target:{result:storage.get(key)}});}}),put(value,key) {storage.set(key,value);}},result => {value=result;});
     return value;
   };
   vm.runInContext(fs.readFileSync('local-folder.js','utf8'),ctx);
@@ -248,6 +256,10 @@ test('linked folder gets an independent ZIP after each local save without Google
   reopened.QuadraBrowser.access=ctx.QuadraBrowser.access;
   vm.runInContext(fs.readFileSync('local-folder.js','utf8'),reopened);
   const reopening = reopened.QuadraLocalFolder.enterLocal();
+  const diskChoice=()=>reopened.document.querySelector('[data-copy-choice="disk"]');
+  for(let i=0;i<100 && !diskChoice();i++) await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(diskChoice(),'Divergent copies require an explicit choice');
+  diskChoice().click();
   await reopening;
   assert.equal(reopened.document.querySelector('[data-folder-choose]'),null);
   assert.equal((await reopened.QuadraBrowser.current()).state.source,'next operation');

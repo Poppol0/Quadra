@@ -17,6 +17,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - run: npm ci --ignore-scripts --include=dev --prefix online
       - run: npm install --prefix drive-web --no-audit --no-fund
       - run: npm test --prefix drive-web
       - run: npm install --prefix drive-web --no-save --ignore-scripts --no-audit --no-fund @firebase/rules-unit-testing@5.0.0

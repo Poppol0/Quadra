@@ -2,7 +2,7 @@
   "name": "quadra-online",
   "private": true,
   "scripts": {
-    "test": "node --test tests"
+    "test": "node --test"
   },
   "dependencies": {
     "fflate": "0.8.3",

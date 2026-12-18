@@ -4,11 +4,11 @@ const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 const path=require('node:path');
 const src=fs.readFileSync(path.resolve(__dirname,'../../drive-web/start.mjs'),'utf8');
-test('storage step has only the mode and navigation; cloud remains disabled',async()=>{
+test('storage step has only the mode and navigation; cloud remains disabled outside beta and release',async()=>{
  const dom=new JSDOM('<div id="app"></div>',{url:'https://quadra.test'});
  const root=dom.window.document.getElementById('app'),calls=[];
  const code=src.slice(src.indexOf('function chooseStorage('),src.indexOf('function setupBack('));
- const render=new Function('root','draftFor','saveDraft','baseHTML','button','busyUI','logout','folderWizard','localSetup','state', 'let configuring=false,loading=false;'+code+'\nreturn chooseStorage;')(root,()=>null,(u,d)=>calls.push(d),(step,title,body)=>'<h1>'+title+'</h1>'+body,(name,fn)=>root.querySelector('[data-'+name+']').onclick=fn,f=>f,()=>{},()=>calls.push('drive'),()=>calls.push('local'),{});
+ const render=new Function('root','draftFor','saveDraft','baseHTML','button','busyUI','logout','folderWizard','localSetup','state', 'const cloudPilot=false;let configuring=false,loading=false;'+code+'\nreturn chooseStorage;')(root,()=>null,(u,d)=>calls.push(d),(step,title,body)=>'<h1>'+title+'</h1>'+body,(name,fn)=>root.querySelector('[data-'+name+']').onclick=fn,f=>f,()=>{},()=>calls.push('drive'),()=>calls.push('local'),{});
  render({uid:'u'});
  assert.equal(root.querySelectorAll('input[type=radio]').length,3);assert.equal(root.querySelector('[value=db]').disabled,true);
  assert.equal(root.querySelector('[name=existing]'),null);assert.equal(root.querySelector('[data-advanced]'),null);
