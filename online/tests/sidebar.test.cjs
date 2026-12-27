@@ -46,7 +46,9 @@ test('notification counts reflect records, not invented totals, and labels escap
  state.recurring=[{id:'r',title:'Test',owner:'Famiglia',schedule_type:'income',frequency:'monthly',due_day:Number(today.slice(8)),start_on:today,amount_cents:10000,track_payments:1}];
  `,c);
  const html=vm.runInContext('navigation()',c);
- assert.match(html,/1 movimento da verificare/);
+ assert.equal(evaluate(c,'controlData().review.length'),1);
+ assert.equal(evaluate(c,'sidebarAlerts().control.count'),6);
+ assert.match(html,/6 segnalazioni da verificare/);
  assert.match(html,/&lt;Test&gt;/);
  assert.doesNotMatch(html,/<Test>/);
  assert.equal(evaluate(c,'sidebarAlerts().recurring.count'),1);

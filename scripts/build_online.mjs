@@ -31,11 +31,22 @@ html = html.replace('<script defer src="/iphone-backup.js">','<script defer src=
 const useDialogs = source => source.replace(/\b(confirm|alert|prompt)\(/g,'await QuadraDialog.$1(');
 for (const file of ['accounting.js','schedule.js','payments.js','local-folder.js','iphone-backup.js']) {
   let source = await readFile(resolve(output,file),'utf8');
+  if(file==='accounting.js')source=source
+    .replace('Il PDF sarà conservato in estratti/ sul PC e incluso nel Backup completo ZIP.','Per conservare una copia del PDF esporta un backup completo ZIP.')
+    .replace('lettura completamente offline con Python standard.','lettura nel browser.')
+    .replace('Il file viene letto soltanto da Quadra sul tuo PC.','Il file viene elaborato su questo dispositivo.')
+    .replace('un backup completo ZIP in <code>backup/</code>','un punto di recupero interno nel browser, non un file ZIP')
+    .replace('un backup completo sul PC.','un punto di recupero interno nel browser, non uno ZIP.')
+    .replace('Backup preventivo creato in backup/.','Punto di recupero creato nel browser.');
   source = source.replace('function handleAccountingClick(e){','async function handleAccountingClick(e){')
     .replace('function handleScheduleClick(e){','async function handleScheduleClick(e){');
   await writeFile(resolve(output,file),useDialogs(source));
 }
 let app = await readFile(resolve(output,'app.js'),'utf8');
+app=app.replace('Il file viene creato sul PC','Il file viene creato sul dispositivo')
+  .replace('Avvia Quadra dalla cartella','Apri Quadra dal browser')
+  .replace('Per salvare automaticamente i dati sul PC, apri AVVIA_WINDOWS.bat o avvia_mac_linux.command. Non aprire direttamente il file HTML.','Usa il collegamento dell’app, non il file HTML.')
+  .replace('I file restano sul PC, nella cartella allegati/. Per salvarli tutti insieme usa Backup completo ZIP.','La destinazione dipende dall’archivio scelto. Per una copia con gli allegati usa Backup completo ZIP.');
 app = useDialogs(app).replace('function onClick(e){','async function onClick(e){')
   .replace('if(handleScheduleClick(e))','if(await handleScheduleClick(e))')
   .replace('if(handleAccountingClick(e))','if(await handleAccountingClick(e))');

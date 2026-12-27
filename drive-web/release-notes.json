@@ -1,8 +1,8 @@
 {
-  "version": "1.4.4",
-  "date": "2026-12-18",
+  "version": "1.4.5",
+  "date": "2026-12-22",
   "changes": [
-    "Nuovo percorso di accesso e configurazione in quattro passaggi, con indicatore laterale su desktop e compatto su mobile.",
-    "Scelta dell’archivio e dei profili più leggibile, azioni principali in evidenza e numero di versione aggiornato automaticamente."
+    "Panoramica con liquidità e previsioni a 30 giorni. Movimenti più semplici e segnalazioni coerenti.",
+    "Saldi iniziali suggeriti dagli estratti consecutivi, abbinamenti delle scadenze e indicazioni più chiare sui backup."
   ]
 }

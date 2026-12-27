@@ -293,14 +293,35 @@ function signedCents(raw){
  if(!Number.isSafeInteger(c)||Math.abs(c)>100000000000)throw new Error('Importo troppo grande');
  return c;
 }
-function openStatementEditor(id=null){
+function previousClosing(account,start){
+ if(!account||!validDate(start))return null;
+ const matches=state.statements.filter(x=>x.account_id===account&&validDate(x.period_end)&&nextIsoDay(x.period_end)===start);
+ return matches.length===1&&Number.isSafeInteger(matches[0].closing_cents)?matches[0].closing_cents:null;
+}
+function suggestOpening(form){
+ const f=form.elements,opening=f.opening_eur;
+ const hint=document.createElement('small');hint.className='form-hint';hint.role='status';opening.after(hint);
+ let manual=false;
+ const update=()=>{
+  const cents=previousClosing(f.account_id.value,f.period_start.value);
+  if(!manual)opening.value=cents===null?'':moneyFromCents(cents);
+  hint.textContent=manual?'Importo manuale: verifica conto e periodo.':cents===null?'':'Dal saldo finale dell’estratto precedente. Verifica prima di salvare.';
+ };
+ opening.addEventListener('input',()=>{manual=!!opening.value;hint.textContent='';});
+ f.account_id.addEventListener('change',update);
+ f.period_start.addEventListener('change',update);
+ update();
+}
+function openStatementEditor(id=null,accountId='',month=''){
  const s=id?state.statements.find(x=>x.id===id):null;
  const year=ui.year,defaultMonth=ui.month.startsWith(String(year))?ui.month:`${year}-01`;
- const start=s?.period_start||defaultMonth+'-01';const end=s?.period_end||`${defaultMonth}-${String(new Date(Number(defaultMonth.slice(0,4)),Number(defaultMonth.slice(5,7)),0).getDate()).padStart(2,'0')}`;
+ const selectedMonth=month||defaultMonth;
+ const start=s?.period_start||selectedMonth+'-01';
+ const end=s?.period_end||selectedMonth+'-'+monthLastDay(Number(selectedMonth.slice(0,4)),Number(selectedMonth.slice(5,7)));
  const modal=document.createElement('div');modal.className='modal-backdrop';
  modal.innerHTML=`<div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="Estratto conto"><div class="modal-head"><h2>${s?'Modifica':'Registra'} estratto conto</h2><button class="icon-btn" data-close>${icon('x',18)}</button></div>
  <p class="explain">Riporta i saldi ufficiali del periodo scelto, anche se trimestrale. Il confronto con i movimenti viene calcolato automaticamente e non inventa movimenti mancanti.</p>
- <form id="statement-form">${wrapField('Conto',`<select name="account_id">${state.accounts.filter(x=>x.type==='bank'&&(activeAccount(x)||x.id===s?.account_id)).map(a=>`<option value="${esc(a.id)}" ${a.id===(s?.account_id||accountStmtFilter!=='all'&&accountStmtFilter||state.accounts.find(x=>x.type==='bank'&&activeAccount(x))?.id)?'selected':''}>${esc(accountName(a.id))}</option>`).join('')}</select>`)}
+ <form id="statement-form">${wrapField('Conto',`<select name="account_id">${state.accounts.filter(x=>x.type==='bank'&&(activeAccount(x)||x.id===s?.account_id)).map(a=>`<option value="${esc(a.id)}" ${a.id===(s?.account_id||accountId||accountStmtFilter!=='all'&&accountStmtFilter||state.accounts.find(x=>x.type==='bank'&&activeAccount(x))?.id)?'selected':''}>${esc(accountName(a.id))}</option>`).join('')}</select>`)}
  <div class="field-row">${wrapField('Dal',formInput('period_start',start,'date','required'))}${wrapField('Al',formInput('period_end',end,'date','required'))}</div>
  <div class="field-row">${wrapField('Saldo iniziale (€)',formInput('opening_eur',s?(s.opening_cents/100).toFixed(2):'','text','inputmode="decimal" required placeholder="0,00"'))}${wrapField('Saldo finale banca (€)',formInput('closing_eur',s?(s.closing_cents/100).toFixed(2):'','text','inputmode="decimal" required placeholder="0,00"'))}</div>
  ${wrapField('Note',`<textarea name="note" rows="2" maxlength="1000">${esc(s?.note||'')}</textarea>`)}
@@ -309,6 +330,7 @@ function openStatementEditor(id=null){
  <div class="modal-footer"><div>${s?`<button class="btn danger sm" type="button" id="delete-stmt">Elimina estratto</button>`:''}</div><div class="right"><button class="btn ghost" type="button" data-close>Annulla</button><button class="btn primary" type="submit">Salva</button></div></div></form></div>`;
  document.body.append(modal);
  const form=$('#statement-form',modal);
+ if(!s)suggestOpening(form);
  form.addEventListener('submit',async(e)=>{
   e.preventDefault();let savedId=s?.id||uniqueId(),previous=s?{...s}:null;
   const fd=new FormData(form);try{
@@ -524,6 +546,7 @@ function renderImportPage(){if(!state.accounts.some(a=>a.id===importSession.acco
 async function commitImport(){
  const entries=importSession.candidates.filter(x=>x.selected);
  if(!entries.length){toast('Nessun movimento selezionato',true);return;}
+ const bank=importSession.accountId;
  const nowExisting=state.transactions;
  const final=entries.filter(x=>!nowExisting.some(t=>candidateIsDuplicate(x,t)));
  const skipped=entries.length-final.length;
@@ -540,9 +563,17 @@ async function commitImport(){
   });
   state.transactions=[...nowExisting,...newItems];
   try{await persistLocal();}catch(err){state.transactions=nowExisting;throw err;}
-  ui.year=Number(newItems.at(-1).occurred_on.slice(0,4));ui.month=newItems.at(-1).occurred_on.slice(0,7);ui.periodMode='month';
+  const lastMonth=newItems.map(t=>t.occurred_on.slice(0,7)).sort().at(-1);
+  ui.year=Number(lastMonth.slice(0,4));ui.month=lastMonth;ui.periodMode='month';
   importSession.candidates=[];importSession.parsed=null;importSession.file=null;
   render();toast(`${newItems.length} movimenti importati. Backup preventivo creato in backup/.`);
+  const offer=document.createElement('button');
+  offer.type='button';offer.className='btn primary section-spacer';
+  offer.textContent='Registra saldi · '+accountName(bank)+' · '+formatMonth(lastMonth);
+  const current=state.statements.find(x=>x.account_id===bank&&x.period_start<=lastMonth+'-01'&&x.period_end>=lastMonth+'-'+monthLastDay(Number(lastMonth.slice(0,4)),Number(lastMonth.slice(5,7))));
+  if(current)offer.textContent='Verifica estratto · '+accountName(bank)+' · '+formatMonth(lastMonth);
+  offer.onclick=()=>openStatementEditor(current?.id||null,bank,lastMonth);
+  document.querySelector('#page-content .page-head')?.after(offer);
  }catch(err){toast('Importazione non riuscita: '+err.message,true);if(btn)btn.disabled=false;}
 }
 function openRuleModal(id=''){
@@ -628,15 +659,24 @@ function controlMergedTransfer(out,incoming){
  return merged;
 }
 function controlPaymentSuggestions(slots,rows){
- const matches=[],byTx=new Map();
+ const matches=[],byTx=new Map(),byDay=new Map();
+ for(const t of rows){
+  if(t.payment_ref_id||!validDate(t.occurred_on))continue;
+  const day=Date.parse(t.occurred_on)/86400000;
+  if(!byDay.has(day))byDay.set(day,[]);
+  byDay.get(day).push(t);
+ }
  for(const s of slots){
   const title=normMerchant(s.title);
-  if(title.length<4)continue;
-  const candidates=rows.filter(t=>{if(t.payment_ref_id||t.kind!==(s.movement_kind||'expense')||(s.owner!=='Famiglia'&&t.owner!==s.owner)||(s.account_id&&s.account_id!==t.account_id)||controlDayDistance(s.date,t.occurred_on)>7)return false;
+  if(title.length<4||!validDate(s.date))continue;
+  const day=Date.parse(s.date)/86400000,near=[];
+  for(let i=day-7;i<=day+7;i++)for(const t of byDay.get(i)||[])near.push(t);
+  const candidates=near.filter(t=>{if(t.kind!==(s.movement_kind||'expense')||(s.owner!=='Famiglia'&&t.owner!==s.owner)||(s.account_id&&s.account_id!==t.account_id)||(s.counterparty_account_id&&s.counterparty_account_id!==t.counterparty_account_id))return false;
     const merchant=normMerchant(t.merchant),sameName=merchant===title||(merchant.length>=4&&(merchant.includes(title)||title.includes(merchant)));
     return sameName&&(s.amount_type==='variable'||t.amount_cents===s.amount_cents);
   });
-  if(candidates.length===1){const t=candidates[0];matches.push({slot:s,tx:t});byTx.set(t.id,(byTx.get(t.id)||0)+1);}
+  for(const t of candidates)byTx.set(t.id,(byTx.get(t.id)||0)+1);
+  if(candidates.length===1)matches.push({slot:s,tx:candidates[0]});
  }
  return matches.filter(m=>byTx.get(m.tx.id)===1);
 }
@@ -659,8 +699,9 @@ function controlData(){
  };
 }
 const controlLabels={transfers:'Giroconti da abbinare',payments:'Pagamenti da associare',duplicates:'Possibili duplicati',noAccount:'Movimenti senza conto',noCategory:'Movimenti da classificare',incomplete:'Trasferimenti da completare',review:'Movimenti da verificare',overdue:'Scadenze da confermare (ultimi 12 mesi)',unknownDates:'Ricorrenze con data da verificare',statements:'Estratti conto con scostamenti',budgets:'Budget superati (mese corrente)',balances:'Conti senza saldo verificato',staleBalances:'Saldi da verificare (oltre 60 giorni)'};
-function controlSummary(){
- const data=controlData(),entries=Object.entries(controlLabels);
+function controlCount(data){return Object.keys(controlLabels).reduce((n,k)=>n+data[k].length,0);}
+function controlSummary(data=controlData()){
+ const entries=Object.entries(controlLabels);
  return `<article class="card"><div class="card-top"><div><h2>Da controllare</h2><p class="subheading">Tutta la famiglia · anomalie e suggerimenti</p></div>${icon('shield',18)}</div><ul class="notice-list">${entries.filter(([k])=>data[k].length).slice(0,6).map(([k,label])=>`<li><strong>${data[k].length}</strong> · ${label}</li>`).join('')||'<li>Nessuna anomalia rilevata nei controlli disponibili.</li>'}</ul><div class="card-foot"><span>Controlli disponibili</span><button class="btn primary sm" data-nav="control">Apri centro di controllo</button></div></article>`;
 }
 const controlSlotKey=s=>[s.kind,s.id,s.slot].join('|');
@@ -679,11 +720,11 @@ function controlItem(key,x){
  if(key==='balances')return `<strong>${esc(accountName(x.id))}</strong>${button('Imposta saldo','data-account-edit',x.id)}`;
  return `<div><strong>${controlTxLine(x)}</strong><small>${esc(x.owner||'Non attribuito')}</small></div>${button('Verifica','data-edit-tx',x.id)}`;
 }
-function renderControl(){
- const data=controlData();
+function renderControl(data=controlData()){
  return `${pageHead('Centro di controllo','Tutta la famiglia. Controlli operativi, senza modifiche automatiche.')}
  <article class="card"><div class="card-top"><div><h2>Servizi e archivio</h2><p class="subheading">Stato sul dispositivo corrente · nessun nuovo accesso richiesto</p></div>${icon('shield',18)}</div>${window.QuadraControlServices?.()||'<p class="explain">Archivio locale. Servizi Google non configurati in questa modalità.</p>'}<div class="card-foot"><button class="btn ghost sm" data-nav="settings">Apri impostazioni</button></div></article>
- <div class="grid two-col section-spacer">${Object.entries(controlLabels).map(([key,label])=>{const rows=data[key],limit=controlExpanded.has(key)?rows.length:8;return `<article class="card"><div class="card-top"><div><h2>${label}</h2><p class="subheading">${rows.length?'Da verificare':'Nessuna segnalazione'}</p></div><span class="badge ${rows.length?'warn':'soft'}">${rows.length}</span></div>${rows.slice(0,limit).map(x=>`<div class="control-row">${controlItem(key,x)}</div>`).join('')}${rows.length>8?`<button class="btn ghost sm" data-control-expand="${key}">${controlExpanded.has(key)?'Mostra meno':'Mostra tutti ('+rows.length+')'}</button>`:''}</article>`;}).join('')}</div>
+ ${controlCount(data)?'':'<p class="empty">Nessuna segnalazione da verificare.</p>'}
+ <div class="grid two-col section-spacer">${Object.entries(controlLabels).filter(([key])=>data[key].length).map(([key,label])=>{const rows=data[key],limit=controlExpanded.has(key)?rows.length:8;return `<article class="card"><div class="card-top"><div><h2>${label}</h2><p class="subheading">${['incomplete','statements','noAccount','balances'].includes(key)?'Da correggere':'Da verificare'}</p></div><span class="badge ${rows.length?'warn':'soft'}">${rows.length}</span></div>${rows.slice(0,limit).map(x=>`<div class="control-row">${controlItem(key,x)}</div>`).join('')}${rows.length>8?`<button class="btn ghost sm" data-control-expand="${key}">${controlExpanded.has(key)?'Mostra meno':'Mostra tutti ('+rows.length+')'}</button>`:''}</article>`;}).join('')}</div>
  <p class="form-hint section-spacer">Le proposte di abbinamento non sono certezze. Per i giroconti vengono proposti solo abbinamenti univoci dello stesso giorno, importo e segno opposto su conti distinti, con indicazione di giroconto. Documenti, pagamenti già associati e coppie ambigue restano da verificare manualmente. Le scadenze arretrate considerate coprono gli ultimi 12 mesi.</p>`;
 }
 async function controlCommit(transform,successMessage='Riconciliazione salvata. Copia di sicurezza conservata.'){

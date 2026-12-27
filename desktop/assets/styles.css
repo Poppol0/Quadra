@@ -538,3 +538,10 @@ body.midnight .settings-block h3::before{background:#FF7A1A}
  .sidebar-section:has(.sidebar-group-toggle[aria-expanded="true"]) .sidebar-group-links{animation:quadra-sidebar-reveal .18s ease-out}
  @keyframes quadra-sidebar-reveal{from{opacity:.35;transform:translateY(-3px)}to{opacity:1;transform:translateY(0)}}
 }
+
+.q145-flows{display:grid;grid-template-columns:1fr auto;gap:14px;padding-block:12px;font-variant-numeric:tabular-nums}
+.q145-flows strong{text-align:right}
+.q145-extra summary,.pending-box>summary{cursor:pointer;font-weight:600;padding:10px 0}
+.q145-extra[open] .field{margin-top:12px}
+.account-form-fields .field:only-child{grid-column:1/-1}
+details.pending-box{display:block}

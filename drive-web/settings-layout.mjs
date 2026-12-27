@@ -6,6 +6,7 @@ const sections=[
  ['theme','Aspetto'],['advanced','Avanzate'],['about','Informazioni su Quadra'],['security','Zona di sicurezza']
 ];
 const history=[
+ ['1.4.4','Accesso e configurazione in quattro passaggi.'],
  ['1.4.3','Famiglia in Gestione, importazione Excel e CSV nelle Impostazioni, unione JSON compatta e anteprime dei temi.'],
  ['1.4.2','Impostazioni organizzate per sezione, backup per tipo di archivio e verifica aggiornamenti.'],
  ['1.4.1','Monitoraggio facoltativo di mutui, finanziamenti e rateizzazioni.'],
