@@ -93,7 +93,7 @@ function scheduleCalendar(events,month){
     </button>`;
   }
   return `<article class="card qs-calendar-card"><div class="card-top qs-calendar-top"><div><h2>Calendario delle scadenze</h2><p class="subheading">Passate e future, senza generare movimenti effettivi</p></div>
-   <div class="qs-calendar-controls"><button class="icon-btn" data-schedule-month="-1" title="Mese precedente" aria-label="Mese precedente">${icon('chevron-left',17)}</button><strong class="qs-month-title">${formatMonth(month)}</strong><button class="icon-btn" data-schedule-month="1" title="Mese successivo" aria-label="Mese successivo">${icon('chevron-right',17)}</button><button class="btn ghost sm" data-schedule-today>Oggi</button><input class="qs-month-picker" type="month" data-schedule-jump value="${month}" aria-label="Vai a mese e anno" title="Vai direttamente al mese e anno"></div></div>
+   <div class="qs-calendar-controls"><button class="icon-btn" data-schedule-month="-1" title="Mese precedente" aria-label="Mese precedente">${icon('chevron-left',17)}</button><input class="qs-month-picker" type="month" data-schedule-jump value="${month}" aria-label="Vai a mese e anno" title="Vai direttamente al mese e anno"><button class="icon-btn" data-schedule-month="1" title="Mese successivo" aria-label="Mese successivo">${icon('chevron-right',17)}</button><button class="btn ghost sm" data-schedule-today>Oggi</button></div></div>
    <div class="qs-scroll"><div class="qs-cal-grid" role="group" aria-label="Calendario mensile di ${formatMonth(month)}">${['Lun','Mar','Mer','Gio','Ven','Sab','Dom'].map(d=>`<span class="qs-weekday">${d}</span>`).join('')}${grid}</div></div>
    <div class="qs-legend"><span><i class="qs-dot qs-income"></i>Entrata</span><span><i class="qs-dot qs-confirmed"></i>Confermata</span><span><i class="qs-dot qs-upcoming"></i>Programmata</span><span><i class="qs-dot qs-unconfirmed"></i>Da verificare</span><span><i class="qs-dot qs-historical"></i>Storico previsto</span></div>
    <p class="form-hint">Le scadenze storiche sono ricostruite dalle regole disponibili: non provano che i pagamenti siano avvenuti. Le date non confermate non sono mostrate.</p>
@@ -101,7 +101,7 @@ function scheduleCalendar(events,month){
 }
 function scheduleEventRow(e){
   const descr=`${scheduleTypeLabel(e.type)} · ${esc(e.owner)}${e.number?` · rata ${e.number}/${e.total}`:''}`;
-  return `<div class="qs-agenda-row"><span class="qs-agenda-date">${formatDate(e.date)}</span><div class="qs-agenda-info"><strong>${esc(e.title)}</strong><span>${descr} · <span class="qs-state qs-${e.status}">${scheduleBadge[e.status]}</span></span></div><strong class="qs-agenda-money ${e.movement_kind==='income'?'positive':''}">${e.movement_kind==='income'?'+ ':''}${fmt(e.amount_cents)}</strong><div class="qs-agenda-actions">${e.confirmable&&e.status!=='confirmed'?`<button class="btn primary sm" data-confirm-slot="${e.kind}|${esc(e.id)}|${esc(e.slot)}">Conferma</button>`:''}${e.kind==='payment_plan'?`<button class="tiny-btn" data-edit-plan="${esc(e.id)}" title="Modifica piano" aria-label="Modifica piano">${icon('edit',15)}</button>`:`<button class="tiny-btn" data-edit-rec="${esc(e.id)}" title="Modifica ricorrenza" aria-label="Modifica ricorrenza">${icon('edit',15)}</button>`}</div></div>`;
+  return `<div class="qs-agenda-row"><span class="qs-agenda-date">${formatDate(e.date)}</span><div class="qs-agenda-info"><strong>${esc(e.title)}</strong><span>${descr} · <span class="qs-state qs-${e.status}">${e.status==='upcoming'&&e.date===today?(e.confirmable?'Oggi · da confermare':'Oggi'):scheduleBadge[e.status]}</span></span></div><strong class="qs-agenda-money ${e.movement_kind==='income'?'positive':''}">${e.movement_kind==='income'?'+ ':''}${fmt(e.amount_cents)}</strong><div class="qs-agenda-actions">${e.confirmable&&e.status!=='confirmed'?`<button class="btn primary sm" data-confirm-slot="${e.kind}|${esc(e.id)}|${esc(e.slot)}">Conferma</button>`:''}${e.kind==='payment_plan'?`<button class="tiny-btn" data-edit-plan="${esc(e.id)}" title="Modifica piano" aria-label="Modifica piano">${icon('edit',15)}</button>`:`<button class="tiny-btn" data-edit-rec="${esc(e.id)}" title="Modifica ricorrenza" aria-label="Modifica ricorrenza">${icon('edit',15)}</button>`}</div></div>`;
 }
 function scheduleRegistry(){
   const matchType=x=>ui.scheduleFilter==='all'||ui.scheduleFilter===x;
@@ -153,7 +153,7 @@ function handleScheduleClick(e){
 
 function handleScheduleChange(e){
  const node=e.target.closest('[data-schedule-jump]');if(!node)return false;
- if(!/^\d{4}-\d{2}$/.test(node.value))return true;
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(node.value)){node.value=ui.scheduleMonth;return true;}
  ui.scheduleMonth=node.value;ui.scheduleSelectedDay='';render();return true;
 }
 

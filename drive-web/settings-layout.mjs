@@ -6,6 +6,7 @@ const sections=[
  ['theme','Aspetto'],['advanced','Avanzate'],['about','Informazioni su Quadra'],['security','Zona di sicurezza']
 ];
 const history=[
+ ['1.4.6','Importazione Dare e Avere, rimborsi, data locale, previsioni dei giroconti e budget familiari.'],
  ['1.4.5','Liquidità e previsioni a 30 giorni in Panoramica, movimenti semplificati e saldi iniziali suggeriti.'],
  ['1.4.4','Accesso e configurazione in quattro passaggi.'],
  ['1.4.3','Famiglia in Gestione, importazione Excel e CSV nelle Impostazioni, unione JSON compatta e anteprime dei temi.'],
@@ -82,7 +83,7 @@ export function installSettings(root,mode,updates,initial='account'){
   alerts.querySelector('.explain').textContent='Quadra controlla le scadenze quando apri l’app. Per i promemoria ad app chiusa, configura le notifiche in Google Calendar.';
   content.alerts=alerts.outerHTML+el('.qcal-card');
   content.backup=card('Backup completo ZIP','<p class="explain">Archivio, foto e PDF. Scarica una copia indipendente sul dispositivo.</p>'+buttons(el('[data-action="export-zip"]')+driveBackup+(folder?el('[data-action="save-backup-folder"]').replace('Salva backup','Salva ZIP nella cartella backup'):'')+el('[data-recovery-local]'))+group('[data-cloud-backup-status]'));
-  content.export=card('Importazione','<p class="explain">Carica i movimenti da un estratto conto e controlla l’anteprima prima di confermare.</p>'+buttons('<button type="button" class="btn primary" data-nav="file-import">Importa Excel / CSV</button>'))+card('Esportazione','<p class="explain">CSV per analizzare i movimenti. JSON per i dati dell’archivio, senza i file allegati.</p>'+buttons(el('[data-action="export-csv"]')+el('[data-action="export"]'))+el('.backup-actions + .card-foot'));
+  content.export=card('Importazione','<p class="explain">Carica i movimenti da un estratto conto e controlla l’anteprima prima di confermare.</p>'+buttons('<button type="button" class="btn primary" data-nav="file-import">Importa Excel / CSV</button>'))+card('Esportazione','<p class="explain">CSV per analizzare i movimenti. JSON per i dati dell’archivio, senza allegati. Per includere foto e PDF scegli il backup ZIP in Backup e recupero.</p>'+buttons(el('[data-action="export-csv"]')+el('[data-action="export"]'))+el('.backup-actions + .card-foot'));
   content.theme=card('Aspetto','<p class="explain">Seleziona un tema per applicarlo subito su questo dispositivo.</p><div class="q-theme-grid">'+
     ['dark','light','oat','midnight'].map(key=>'<button type="button" class="q-theme" data-set-theme="'+key+'" aria-pressed="'+(key===theme)+'">'+
       '<span class="q-theme-preview" aria-hidden="true"><span class="q-theme-nav"><i></i><i></i><i></i></span><span class="q-theme-graph"><i></i><i></i><i></i><i></i><i></i><i></i></span></span>'+

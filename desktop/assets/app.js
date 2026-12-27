@@ -147,7 +147,7 @@ async function init() {
   catch(err) { console.warn('Catalogo categorie:',err.message);toast('Catalogo categorie: '+err.message,true); }
   await initAccounting();
   const last=state.transactions.map(t=>t.occurred_on?.slice(0,7)).filter(Boolean).sort().at(-1);
-  ui.month=last || presentMonth;ui.year=Number(ui.month.slice(0,4));ui.quarter=Math.ceil(Number(ui.month.slice(5,7))/3);
+  setPeriodMonth(last||presentMonth);
   if(ui.page==='payments')ui.page='recurring'; // Compatibilita con vecchi link salvati.
   if(!PAGES.some(x=>x.id===ui.page))ui.page='overview';
   document.addEventListener('visibilitychange',refreshLocalDay);
@@ -206,7 +206,12 @@ const ownerText=(o)=>o==='Non attribuito'?'Da attribuire':o;
 const card=(c)=>`<article class="card ${c.className||''}">${c.content}</article>`;
 function monthPicker(){return periodPicker();}
 function pageHead(title,desc,actions=''){return `<div class="page-head"><div><div class="eyebrow">IL VOSTRO QUADRO</div><h1>${title}</h1><p>${desc}</p></div><div class="header-side">${actions}</div></div>`;}
-function selectOwner(){const names=ownerOptions(ui.owner,false);return `<div class="selection-bar"><span class="eyebrow">Visualizza</span>${names.map(o=>`<button class="chip ${ui.owner===o?'selected':''}" data-owner="${esc(o)}">${o==='Famiglia'?'Tutta la famiglia':esc(o)}</button>`).join('')}</div>`;}
+function selectOwner(){
+ const names=ownerOptions(ui.owner,ui.owner==='Non attribuito');
+ if(ui.page==='movements'){
+  for(const name of new Set(state.transactions.map(t=>t.owner)))if(name&&!names.includes(name))names.push(name);
+ }
+ return `<div class="selection-bar"><span class="eyebrow">Visualizza</span>${names.map(o=>`<button class="chip ${ui.owner===o?'selected':''}" data-owner="${esc(o)}" aria-pressed="${ui.owner===o}">${o==='Famiglia'?'Tutta la famiglia':esc(ownerText(o))}</button>`).join('')}</div>`;}
 function infoStrip(){return `<div class="info-strip">${icon('shield',16)}<span><strong>Archivio offline sul tuo PC.</strong> I dati vengono salvati nella cartella privata esterna al programma. Il backup ZIP include anche allegati e PDF. Nessun dato viene inviato online; giroconti e prelievi non sono conteggiati due volte.</span></div>`;}
 // Quadra 1.3: desktop navigation. Preferences are device-local UI only.
 const SIDEBAR_PREFERENCE='quadra-sidebar-mode';
@@ -338,7 +343,7 @@ function sumChart(months){
  const X=(i)=>18+i*(560/(months.length-1));const Y=(v)=>188-v/top*155;
  const [incomeColor,outgoingColor]=graphColors();
  const path=(arr)=>arr.map((v,i)=>`${i===0?'M':'L'} ${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join(' ');
- return `<div class="chart"><svg viewBox="0 0 610 208" role="img" aria-label="Entrate e uscite degli ultimi sei mesi"><defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${incomeColor}" stop-opacity=".24"/><stop offset="1" stop-color="${incomeColor}" stop-opacity="0"/></linearGradient></defs>${[0,1,2,3].map(i=>`<line x1="18" x2="578" y1="${45+i*47}" y2="${45+i*47}" stroke="currentColor" opacity=".075" stroke-dasharray="4 6"/>`).join('')}<path d="${path(incoming)} L 578 193 L 18 193 Z" fill="url(#chartFill)"/><path d="${path(incoming)}" fill="none" stroke="${incomeColor}" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/><path d="${path(outgoing)}" fill="none" stroke="${outgoingColor}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 6"/>${incoming.map((n,i)=>`<circle cx="${X(i)}" cy="${Y(n)}" r="3" fill="${incomeColor}"/>`).join('')}</svg><div class="chart-labels">${months.map(m=>`<span>${monthNames[Number(m.slice(5))-1].slice(0,3)}</span>`).join('')}</div></div>`;
+ return `<div class="chart"><svg viewBox="0 0 610 208" role="img" aria-label="Entrate e uscite da ${formatMonth(months[0])} a ${formatMonth(months.at(-1))}"><defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${incomeColor}" stop-opacity=".24"/><stop offset="1" stop-color="${incomeColor}" stop-opacity="0"/></linearGradient></defs>${[0,1,2,3].map(i=>`<line x1="18" x2="578" y1="${45+i*47}" y2="${45+i*47}" stroke="currentColor" opacity=".075" stroke-dasharray="4 6"/>`).join('')}<path d="${path(incoming)} L 578 193 L 18 193 Z" fill="url(#chartFill)"/><path d="${path(incoming)}" fill="none" stroke="${incomeColor}" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/><path d="${path(outgoing)}" fill="none" stroke="${outgoingColor}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 6"/>${incoming.map((n,i)=>`<circle cx="${X(i)}" cy="${Y(n)}" r="3" fill="${incomeColor}"/>`).join('')}</svg><div class="chart-labels">${months.map(m=>`<span>${monthNames[Number(m.slice(5))-1].slice(0,3)}</span>`).join('')}</div></div>`;
 }
 function donutChart(rows){
  const all=categoryBreakdown(rows),total=all.reduce((n,x)=>n+x.value,0);
@@ -362,7 +367,7 @@ function renderOverview(checks=controlData()){
   ${kpi('Liquidità attuale',available(forecast.current),'Oggi · '+formatDate(today),'wallet','accent')}
  </div>
  <div class="grid two-col">
-  <article class="card"><div class="card-top"><div><h2>Andamento del denaro</h2><p class="subheading">Andamento del periodo selezionato</p></div><span class="badge soft">${months.length} mesi</span></div>${sumChart(months)}<div class="card-foot"><div class="legend">${miniLegend(graphColors()[0],'Entrate')}${miniLegend(graphColors()[1],'Uscite')}</div><span>Movimenti registrati</span></div></article>
+  <article class="card"><div class="card-top"><div><h2>Andamento del denaro</h2><p class="subheading">${ui.periodMode==='month'?'6 mesi fino a '+formatMonth(ui.month):'Andamento del periodo selezionato'}</p></div><span class="badge soft">${months.length} mesi</span></div>${sumChart(months)}<div class="card-foot"><div class="legend">${miniLegend(graphColors()[0],'Entrate')}${miniLegend(graphColors()[1],'Uscite')}</div><span>Movimenti registrati</span></div></article>
   <article class="card"><div class="card-top"><div><h2>Prossimi 30 giorni</h2><p class="subheading">Da oggi al ${formatDate(end)}</p></div><button class="btn ghost sm" data-nav="planning">Previsioni ${icon('chevron-right',13)}</button></div>
   <div class="q145-flows"><span>Entrate previste</span><strong>${fmt(forecast.incoming)}</strong><span>Uscite previste</span><strong>${fmt(forecast.outgoing)}</strong></div>
   <div class="card-foot">Disponibilità stimata <strong class="money ${forecast.future!==null&&forecast.future<0?'negative':''}">${available(forecast.future)}</strong></div>
@@ -396,19 +401,60 @@ function renderUpcoming(limit=6){
  if(!events.length)return '<div class="empty">Nessuna scadenza da confermare nei prossimi due mesi.</div>';
  return `<div class="timeline">${events.map(r=>`<div class="timeline-item"><span class="timeline-date">${Number(r.iso.slice(-2))}<small>${monthNames[Number(r.iso.slice(5,7))-1].slice(0,3)}</small></span><div class="timeline-body"><strong>${esc(r.title)}</strong><p>${esc(r.owner)} / ${esc(categoryLabel(r.category))}</p></div><span class="timeline-amount ${recurrenceMovementKind(r)==='income'?'positive':''}">${recurrenceMovementKind(r)==='income'?'+ ':''}${fmt(r.amount_cents)}</span></div>`).join('')}</div>`;
 }
+
+function movementFilterCount(){
+ return [ui.owner!=='Famiglia',ui.kind!=='all',ui.category!=='Tutte',ui.accountFilter!=='all',ui.attachmentsOnly,ui.filter.trim()].filter(Boolean).length;
+}
+function movementFilter(){
+ const words=categorySearchNorm(ui.filter).split(/\s+/).filter(Boolean);
+ return t=>{
+  const kind=t.movement_kind||(['recurring','payment_plan'].includes(t.kind)?'expense':t.kind);
+  if(ui.owner!=='Famiglia'&&t.owner!==ui.owner)return false;
+  if(ui.kind!=='all'&&kind!==ui.kind)return false;
+  if(ui.category!=='Tutte'&&t.category!==ui.category)return false;
+  if(ui.attachmentsOnly&&!t.attachments?.length)return false;
+  const other=isAccountTransfer(kind)?t.counterparty_account_id:'';
+  if(ui.accountFilter==='unassigned'){
+   if(t.account_id)return false;
+  }else if(ui.accountFilter!=='all'&&t.account_id!==ui.accountFilter&&other!==ui.accountFilter)return false;
+  if(!words.length)return true;
+  const date=t.occurred_on||t.date;
+  const amount=(t.amount_cents/100).toFixed(2);
+  const fields=[t.merchant,t.title,t.description,t.details,t.note,categoryLabel(t.category,true),
+   t.owner,kind,kindLabel(kind),accountName(t.account_id),other&&accountName(other),
+   date,formatDate(date),amount,amount.replace('.',','),amount.replace('.',',').replace(/\B(?=(\d{3})+,)/g,'.')];
+  const text=categorySearchNorm(fields.join(' '));
+  return words.every(w=>text.includes(w));
+ };
+}
 function renderMovements(){
- let rows=scoped(periodTx()).filter(t=>(ui.kind==='all'||t.kind===ui.kind)&&(ui.category==='Tutte'||t.category===ui.category)&&(!ui.attachmentsOnly||(t.attachments?.length>0))&&(ui.accountFilter==='all'||(ui.accountFilter==='unassigned'?!t.account_id:t.account_id===ui.accountFilter)));
- const q=ui.filter.trim().toLowerCase();if(q)rows=rows.filter(t=>[t.merchant,t.description,t.details,categoryLabel(t.category,true),t.owner,t.kind].join(' ').toLowerCase().includes(q));
- rows.sort((a,b)=>b.occurred_on.localeCompare(a.occurred_on));
- const paged=rows.slice(ui.pageIndex*40,ui.pageIndex*40+40);
  return `${pageHead('Movimenti','Tutti i pagamenti ordinati, ricercabili e modificabili.',monthPicker())}${selectOwner()}
- <article class="card"><div class="card-top"><div><h2>Registro dei movimenti</h2><p class="subheading">Sono visualizzati anche prelievi e giroconti, ma non contribuiscono al totale delle spese.</p></div><button class="btn primary sm" data-action="add-tx">${icon('plus',14)} Nuovo</button></div>
- <div class="tools"><input class="search" data-field="search" placeholder="Cerca esercente, nota, categoria..." value="${esc(ui.filter)}"><select data-field="kind"><option value="all">Tutti i tipi</option>${KINDS.map(k=>`<option value="${k.id}" ${ui.kind===k.id?'selected':''}>${k.label}</option>`).join('')}</select><select data-field="category"><option>Tutte</option>${categoryOptions(ui.category,true)}</select><select data-account-filter aria-label="Conto"><option value="all">Tutti i conti</option><option value="unassigned" ${ui.accountFilter==='unassigned'?'selected':''}>Senza conto</option>${(state.accounts||[]).map(a=>`<option value="${esc(a.id)}" ${ui.accountFilter===a.id?'selected':''}>${esc(a.owner)} · ${esc(a.label)}</option>`).join('')}</select><label class="attachment-filter"><input type="checkbox" data-field="attachments-only" ${ui.attachmentsOnly?'checked':''}> ${icon('paperclip',14)} Solo con allegati</label></div>
- ${renderPaymentPlaceholders()}
- <div class="table-wrap"><table class="data-table"><thead><tr><th>Movimento</th><th>Data</th><th>Persona</th><th>Conto</th><th>Categoria</th><th>Tipo</th><th>Importo</th></tr></thead><tbody>${paged.map(t=>`<tr class="click-row" data-edit-tx="${esc(t.id)}" title="Apri e modifica"><td><div class="td-item"><span class="merchant-icon">${icon(t.kind==='income'?'arrow-down-right':t.kind==='expense'?'receipt':'arrow-left-right',16)}</span><div><strong>${esc(t.merchant||categoryLabel(t.category))}</strong><div class="td-note">${esc((t.description||t.details||'').slice(0,65))}${t.attachments?.length?` <span class="inline-attachment">${icon('paperclip',12)} ${t.attachments.length}</span>`:''}</div></div></div></td><td>${formatDate(t.occurred_on)}</td><td>${esc(ownerText(t.owner))}</td><td>${esc(accountName(t.account_id))}</td><td><span class="badge">${esc(categoryLabel(t.category))}</span></td><td><span class="badge ${['transfer','withdrawal','investment'].includes(t.kind)?'warn':t.kind==='benefit'?'soft':''}">${esc(kindLabel(t.kind))}</span></td><td><strong class="money ${t.kind==='income'?'positive':t.kind==='expense'?'negative':''}">${t.kind==='income'?'+':t.kind==='expense'?'-':''}${fmt(t.amount_cents)}</strong></td></tr>`).join('')}</tbody></table></div>
- ${!rows.length?'<div class="empty">Nessun movimento corrisponde ai filtri selezionati.</div>':''}
- <div class="card-foot"><span>${rows.length} movimenti totali</span><div class="right-actions"><button class="btn ghost sm" data-action="page-prev" ${ui.pageIndex===0?'disabled':''}>Indietro</button><span>${ui.pageIndex+1} / ${Math.max(1,Math.ceil(rows.length/40))}</span><button class="btn ghost sm" data-action="page-next" ${(ui.pageIndex+1)*40>=rows.length?'disabled':''}>Avanti</button></div></div></article>
+ <article class="card"><div class="card-top"><div><h2>Registro dei movimenti</h2><p class="subheading">Sono visualizzati anche prelievi e giroconti, ma non contribuiscono al totale delle spese.</p></div><div class="right-actions"><button class="btn ghost sm" data-nav="file-import">${icon('upload',14)} Importa</button><button class="btn primary sm" data-action="add-tx">${icon('plus',14)} Nuovo</button></div></div>
+ <div class="movement-filters" role="search" aria-label="Filtra movimenti"><input class="search" type="search" data-field="search" aria-label="Cerca movimenti" placeholder="Cerca nome, importo, data o nota…" value="${esc(ui.filter)}"><select data-field="kind" aria-label="Tipo di movimento"><option value="all">Tutti i tipi</option>${KINDS.map(k=>`<option value="${k.id}" ${ui.kind===k.id?'selected':''}>${k.label}</option>`).join('')}</select><select data-field="category" aria-label="Categoria"><option value="Tutte">Tutte le categorie</option>${categoryOptions(ui.category==='Tutte'?'':ui.category,true)}</select><select data-account-filter aria-label="Conto"><option value="all">Tutti i conti</option><option value="unassigned" ${ui.accountFilter==='unassigned'?'selected':''}>Senza conto</option>${(state.accounts||[]).map(a=>`<option value="${esc(a.id)}" ${ui.accountFilter===a.id?'selected':''}>${esc(a.owner)} · ${esc(a.label)}</option>`).join('')}</select><label class="attachment-filter"><input type="checkbox" data-field="attachments-only" ${ui.attachmentsOnly?'checked':''}> ${icon('paperclip',14)} Solo con allegati</label></div>
+ <div id="movement-results">${movementResults()}</div></article>
  <div class="info-strip section-spacer">${icon('info',16)} <span><strong>Regola contabile:</strong> un prelievo di 150 euro non e\u0300 una spesa aggiuntiva se i successivi acquisti in contanti sono stati registrati. Puoi correggere categoria e titolare cliccando sul movimento.</span></div>`;
+}
+function movementResults(){
+ const matches=movementFilter();
+ const rows=periodTx().filter(matches).sort((a,b)=>b.occurred_on.localeCompare(a.occurred_on));
+ const pages=Math.max(1,Math.ceil(rows.length/40));
+ ui.pageIndex=Math.min(Math.max(ui.pageIndex,0),pages-1);
+ const paged=rows.slice(ui.pageIndex*40,ui.pageIndex*40+40);
+ const count=movementFilterCount();
+ return `<div class="movement-summary"><span role="status">${rows.length===1?'1 movimento':rows.length+' movimenti'} · ${count===1?'1 filtro attivo':count+' filtri attivi'}</span>
+ <button class="btn ghost sm" data-action="clear-movement-filters" title="Mantieni il periodo e mostra tutta la famiglia" ${count?'':'disabled'}>Azzera filtri</button></div>
+ ${renderPaymentPlaceholders(matches)}
+ <div class="table-wrap"><table class="data-table movement-table"><thead><tr><th>Movimento</th><th>Data</th><th>Persona</th><th>Conto</th><th>Categoria</th><th>Tipo</th><th>Importo</th></tr></thead><tbody>${paged.map(t=>`<tr class="click-row" data-edit-tx="${esc(t.id)}" title="Apri e modifica"><td><div class="td-item"><span class="merchant-icon">${icon(t.kind==='income'?'arrow-down-right':t.kind==='expense'?'receipt':'arrow-left-right',16)}</span><div><button class="movement-edit" type="button" aria-label="Modifica ${esc(t.merchant||categoryLabel(t.category))} del ${formatDate(t.occurred_on)}">${esc(t.merchant||categoryLabel(t.category))}</button><div class="td-note">${esc((t.description||t.details||'').slice(0,65))}${t.attachments?.length?` <span class="inline-attachment">${icon('paperclip',12)} ${t.attachments.length}</span>`:''}</div></div></div></td><td>${formatDate(t.occurred_on)}</td><td>${esc(ownerText(t.owner))}</td><td>${esc(accountName(t.account_id))}${isAccountTransfer(t.kind)&&t.counterparty_account_id?` ${t.account_direction==='in'?'←':'→'} ${esc(accountName(t.counterparty_account_id))}`:''}</td><td><span class="badge">${esc(categoryLabel(t.category))}</span></td><td><span class="badge ${['transfer','withdrawal','investment'].includes(t.kind)?'warn':t.kind==='benefit'?'soft':''}">${esc(kindLabel(t.kind))}</span></td><td><strong class="money ${t.kind==='income'?'positive':t.kind==='expense'?'negative':''}">${t.kind==='income'?'+':t.kind==='expense'?'-':''}${fmt(t.amount_cents)}</strong></td></tr>`).join('')}</tbody></table></div>
+ ${!rows.length?'<div class="empty">Nessun movimento corrisponde ai filtri selezionati.</div>':''}
+ ${pages>1?`<div class="card-foot"><span>Pagina ${ui.pageIndex+1} di ${pages}</span><div class="right-actions"><button class="btn ghost sm" data-action="page-prev" ${ui.pageIndex===0?'disabled':''}>Indietro</button><button class="btn ghost sm" data-action="page-next" ${ui.pageIndex+1>=pages?'disabled':''}>Avanti</button></div></div>`:''}`;
+}
+function refreshMovementResults(){
+ const results=$('#movement-results');
+ if(!results||ui.page!=='movements'||!sidebarCanRender())return;
+ const open=results.querySelector('.pending-box')?.open;
+ results.innerHTML=movementResults();
+ const pending=results.querySelector('.pending-box');
+ if(pending&&open)pending.open=true;
 }
 function renderRecurring(){
  const list=filteredRecurring(ui.month),fixed=recurringTotal(ui.month),annual=state.recurring.filter(r=>r.frequency==='yearly'&&r.active!==0),bycat=new Map();
@@ -425,8 +471,8 @@ function renderInsights(){
  const months=selectedChartMonths();const rows=scoped(periodTx());const sorted=categoryBreakdown(rows);
  const high=Math.max(1,...sorted.map(c=>c.value));
  return `${pageHead('Capire le abitudini','Andamento, categorie e ritmo delle spese della famiglia.',monthPicker())}${selectOwner()}
- <div class="grid kpis">${kpi('Uscite del periodo',fmt(sum(expenses(rows))),'Movimenti effettivi','arrow-up-right')}${kpi('Entrate del periodo',fmt(sum(incomes(rows))),'Movimenti effettivi','arrow-down-right','positive')}${kpi('Spesa media mensile',fmt(Math.round(months.map(m=>spend(m)).reduce((a,b)=>a+b,0)/months.length)),'Basata sui movimenti registrati','chart-no-axes-combined')}${kpi('Acquisti',String(expenses(rows).length),'Numero di movimenti di spesa','receipt')}</div>
- <article class="card"><div class="card-top"><div><h2>Entrate e uscite nel periodo selezionato</h2><p class="subheading">Confronto delle registrazioni bancarie, non un saldo conto</p></div></div>${sumChart(months)}<div class="card-foot"><div class="legend">${miniLegend(graphColors()[0],'Entrate')}${miniLegend(graphColors()[1],'Uscite')}</div></div></article>
+ <div class="grid kpis">${kpi('Uscite del periodo',fmt(sum(expenses(rows))),'Movimenti effettivi','arrow-up-right')}${kpi('Entrate del periodo',fmt(sum(incomes(rows))),'Movimenti effettivi','arrow-down-right','positive')}${kpi('Spesa media mensile',fmt(Math.round(months.map(m=>spend(m)).reduce((a,b)=>a+b,0)/months.length)),ui.periodMode==='month'?'Media su 6 mesi, incluso quello scelto':'Media sui '+months.length+' mesi del periodo','chart-no-axes-combined')}${kpi('Acquisti',String(expenses(rows).length),'Numero di movimenti di spesa','receipt')}</div>
+ <article class="card"><div class="card-top"><div><h2>Entrate e uscite ${ui.periodMode==='month'?'negli ultimi 6 mesi fino a '+formatMonth(ui.month):'nel periodo selezionato'}</h2><p class="subheading">Confronto delle registrazioni bancarie, non un saldo conto</p></div></div>${sumChart(months)}<div class="card-foot"><div class="legend">${miniLegend(graphColors()[0],'Entrate')}${miniLegend(graphColors()[1],'Uscite')}</div></div></article>
  <div class="grid two-col section-spacer"><article class="card"><div class="card-top"><div><h2>Spesa per categoria</h2><p class="subheading">Dal maggiore al minore importo</p></div></div>${sorted.length?sorted.slice(0,12).map((c,i)=>`<div style="margin-bottom:18px"><div class="stat-line"><span class="stat-name">${esc(c.name)}</span><strong class="stat-amount">${fmt(c.value)}</strong></div><div class="progress"><i style="width:${c.value/high*100}%;background:${CAT_COLORS[i%CAT_COLORS.length]}"></i></div></div>`).join(''):'<div class="empty">Importa movimenti per visualizzare le categorie.</div>'}</article>
  <article class="card"><div class="card-top"><div><h2>Giorni di spesa</h2><p class="subheading">Intensita delle uscite nel mese</p></div></div>${ui.periodMode==='month'?heatmap(rows):'<div class="empty">Seleziona un mese per visualizzare la distribuzione giornaliera.</div>'}<div class="divider"></div><h3>Benefici non monetari</h3><div class="stat-line" style="margin-top:12px"><span class="stat-name">Buoni pasto usati</span><strong class="stat-amount">${fmt(sum(rows.filter(t=>t.kind==='benefit')))}</strong></div><p class="explain" style="margin-top:12px">I buoni pasto non sono contante sul conto. Se registrati, vengono mostrati a parte e possono contribuire al totale di alimentari.</p></article></div>`;
 }
@@ -451,18 +497,18 @@ function renderBudgets(){
  <div class="info-strip section-spacer">${icon('info',15)}<span>I budget sono obiettivi mensili; le spese effettive arrivano dai movimenti. Impostare un budget non genera un pagamento e non modifica i saldi.</span></div>`;
 }
 function renderGoals(){
- const gs=state.goals;
+ const gs=state.goals,achieved=gs.filter(g=>g.current_cents>=g.target_cents).length;
  return `${pageHead('Obiettivi e riserve','Fondi imprevisti, spese future e risparmi da costruire insieme.',`<button class="btn primary" data-action="add-goal">${icon('plus',15)} Nuovo obiettivo</button>`)}
- <div class="grid kpis">${kpi('Obiettivi attivi',String(gs.length),'Piani di risparmio','target')}${kpi('Risparmi indicati',fmt(gs.reduce((n,g)=>n+Number(g.current_cents),0)),'Registrati manualmente','wallet','accent')}${kpi('Traguardi',fmt(gs.reduce((n,g)=>n+Number(g.target_cents),0)),'Totale degli obiettivi','gauge')}${kpi('Ancora da accantonare',fmt(gs.reduce((n,g)=>n+Math.max(0,g.target_cents-g.current_cents),0)),'Non e una spesa corrente','chart-no-axes-combined')}</div>
+ <div class="grid kpis">${kpi('Obiettivi attivi',String(gs.length-achieved),'Raggiunti sul totale · '+achieved+' di '+gs.length,'target')}${kpi('Risparmi indicati',fmt(gs.reduce((n,g)=>n+Number(g.current_cents),0)),'Registrati manualmente','wallet','accent')}${kpi('Traguardi',fmt(gs.reduce((n,g)=>n+Number(g.target_cents),0)),'Totale degli obiettivi','gauge')}${kpi('Ancora da accantonare',fmt(gs.reduce((n,g)=>n+Math.max(0,g.target_cents-g.current_cents),0)),'Non e una spesa corrente','chart-no-axes-combined')}</div>
  <article class="card"><div class="card-top"><div><h2>I vostri progetti</h2><p class="subheading">Gli importi sono registrazioni manuali e non saldi bancari verificati.</p></div></div>
  <div class="goal-list">${gs.map(g=>{const ratio=g.current_cents/g.target_cents*100;return `<div class="goal-item"><div class="list-icon">${icon('target',20)}</div><div class="goal-main"><div class="rec-head"><h3>${esc(g.title)}</h3><button class="tiny-btn" data-edit-goal="${esc(g.id)}">${icon('edit',15)}</button></div><div class="goal-price">${fmt(g.current_cents)} <span class="muted" style="font-size:12px;font-weight:400">di ${fmt(g.target_cents)}</span></div><div class="progress"><i style="width:${Math.min(100,ratio)}%"></i></div><div class="goal-info" style="margin-top:9px">${Math.round(ratio)}% completato ${g.note?' / '+esc(g.note):''}</div></div></div>`;}).join('')||'<div class="empty">Non ci sono ancora obiettivi. Puoi aggiungere un fondo imprevisti o un progetto da finanziare.</div>'}</div></article>`;
 }
 function renderFamily(){
  const persons=familyMembers(),archived=familyMembers(true).filter(m=>m.active===false);
  return `${pageHead('La famiglia','Aggiungi o rimuovi componenti senza perdere i movimenti già registrati.',`<button class="btn primary" data-action="add-member">${icon('plus',15)} Aggiungi componente</button>`)}${monthPicker()}
- <div class="grid kpis section-spacer">${kpi('Componenti attivi',String(persons.length),'Anagrafica familiare','users')}${kpi('Componenti archiviati',String(archived.length),'Storico conservato','folder')}${kpi('Movimenti da attribuire',String(state.transactions.filter(t=>t.owner==='Non attribuito').length),'Da verificare','receipt')}${kpi('Conti censiti',String(state.accounts.filter(a=>a.active!==false).length),'Bancari e contanti','wallet')}</div>
+ <div class="grid kpis section-spacer">${kpi('Componenti attivi',String(persons.length),'Anagrafica familiare','users')}${kpi('Componenti archiviati',String(archived.length),'Storico conservato','folder')}${kpi('Movimenti da attribuire',String(periodTx().filter(t=>t.owner==='Non attribuito').length),'Da verificare','receipt')}${kpi('Conti censiti',String(state.accounts.filter(a=>a.active!==false).length),'Bancari e contanti','wallet')}</div>
  <div class="owner-grid">${persons.map((m,i)=>{const p=m.name,rs=periodTx().filter(t=>t.owner===p);const ex=sum(expenses(rs)),inc=sum(incomes(rs)),rec=recurringTotal(ui.month,p);
- return `<article class="owner-card"><div class="who"><span class="avatar">${esc(p.slice(0,1).toUpperCase())}</span><div><div class="eyebrow">Componente ${i+1}</div><h2>${esc(p)}</h2></div><button type="button" class="btn ghost sm member-remove" data-remove-member="${esc(m.id)}">${icon('trash',14)} Rimuovi</button></div><div class="owner-kpi"><span>Uscite registrate nel periodo</span><strong class="money">${fmt(ex)}</strong></div><div class="grid cols-2" style="gap:16px;margin-top:19px"><div><span class="eyebrow">Entrate</span><div class="money positive" style="font-size:19px;margin-top:7px">${fmt(inc)}</div></div><div><span class="eyebrow">Ricorrenti</span><div class="money" style="font-size:19px;margin-top:7px">${fmt(rec)}</div></div></div><div class="owner-foot">Le spese sono attribuite a chi ha pagato, senza imporre una divisione rigida.</div></article>`;}).join('')}</div>
+ return `<article class="owner-card"><div class="who"><span class="avatar">${esc(p.slice(0,1).toUpperCase())}</span><div><div class="eyebrow">Componente ${i+1}</div><h2>${esc(p)}</h2></div><button type="button" class="btn ghost sm member-remove" data-remove-member="${esc(m.id)}">${icon('trash',14)} Rimuovi</button></div><div class="owner-kpi"><span>Uscite registrate nel periodo</span><strong class="money">${fmt(ex)}</strong></div><div class="grid cols-2" style="gap:16px;margin-top:19px"><div><span class="eyebrow">Entrate</span><div class="money positive" style="font-size:19px;margin-top:7px">${fmt(inc)}</div></div><div><span class="eyebrow">Ricorrenti mensili · ${formatMonth(ui.month)}</span><div class="money" style="font-size:19px;margin-top:7px">${fmt(rec)}</div></div></div><div class="owner-foot">Le spese sono attribuite a chi ha pagato, senza imporre una divisione rigida.</div></article>`;}).join('')}</div>
  ${archived.length?`<article class="card section-spacer"><div class="card-top"><div><h2>Componenti archiviati</h2><p class="subheading">I dati precedenti restano disponibili nello storico.</p></div></div><div class="family-archive-list">${archived.map(m=>`<div class="family-archive-row"><span>${esc(m.name)} <small>· archiviato</small></span><button class="btn ghost sm" data-restore-member="${esc(m.id)}">Ripristina</button><button class="btn ghost sm" data-remove-member="${esc(m.id)}">Elimina se inutilizzato</button></div>`).join('')}</div></article>`:''}
  <div class="grid two-col section-spacer"><article class="card"><div class="card-top"><div><h2>Gestione senza quote fisse</h2><p class="subheading">Ogni componente registra i propri movimenti.</p></div></div><p class="explain">Quadra distingue chi ha pagato e i conti utilizzati. I giroconti non diventano spese e le uscite comuni confluiscono nel bilancio familiare.</p><div class="divider"></div><p class="explain">Quando un componente ha già movimenti, conti o rate, la rimozione lo <strong>archivia</strong> invece di cancellarne lo storico. Potrai ripristinarlo in seguito.</p></article>
  <article class="card"><div class="card-top"><div><h2>Qualità dei movimenti</h2><p class="subheading">Registrazioni in attesa di verifica</p></div><span class="badge warn">Revisione</span></div><div class="wide-number">${state.transactions.filter(t=>t.owner==='Non attribuito'||t.confidence==='da verificare').length}</div><p class="explain" style="margin-top:10px">Attribuisci i movimenti al componente corretto, senza alterare i saldi bancari.</p><div class="card-foot"><button class="btn ghost sm" data-nav="movements">Apri movimenti</button></div></article></div>`;
@@ -583,7 +629,7 @@ function onClick(e){
   if(ui.budgetMonth===presentMonth)ui.budgetMonth=null;
   render();return;
  }
- const month=e.target.closest('[data-month]');if(month){ui.month=monthShift(ui.month,Number(month.dataset.month));ui.year=Number(ui.month.slice(0,4));ui.quarter=Math.ceil(Number(ui.month.slice(5,7))/3);ui.pageIndex=0;render();return;}
+ const month=e.target.closest('[data-month]');if(month){setPeriodMonth(monthShift(ui.month,Number(month.dataset.month)));render();return;}
  const forecast=e.target.closest('[data-forecast-period]');if(forecast){ui.forecastPeriod=forecast.dataset.forecastPeriod;render();return;}
  if(handleScheduleClick(e))return;
  if(handlePaymentClick(e))return;
@@ -610,6 +656,9 @@ function onClick(e){
  case 'add-member':openMemberEditor();break;
  case 'add-budget':openModal('budgets');break;
  case 'add-goal':openModal('goals');break;
+ case 'clear-movement-filters':
+  Object.assign(ui,{owner:'Famiglia',filter:'',category:'Tutte',kind:'all',accountFilter:'all',attachmentsOnly:false,pageIndex:0});
+  render();$('[data-field="search"]')?.focus();break;
  case 'page-prev':ui.pageIndex=Math.max(0,ui.pageIndex-1);render();break;
  case 'page-next':ui.pageIndex++;render();break;
  case 'export':exportBackup();break;
@@ -639,9 +688,9 @@ function onChange(e){
  if(handlePaymentChange(e))return;
  if(handleAccountingChange(e))return;
  const field=e.target.dataset.field;
- if(field==='kind'){ui.kind=e.target.value;ui.pageIndex=0;render();}
- if(field==='category'){ui.category=e.target.value;ui.pageIndex=0;render();}
- if(field==='attachments-only'){ui.attachmentsOnly=e.target.checked;ui.pageIndex=0;render();}
+ if(field==='kind'){ui.kind=e.target.value;ui.pageIndex=0;refreshMovementResults();}
+ if(field==='category'){ui.category=e.target.value;ui.pageIndex=0;refreshMovementResults();}
+ if(field==='attachments-only'){ui.attachmentsOnly=e.target.checked;ui.pageIndex=0;refreshMovementResults();}
 }
 function onInput(e){
  if(e.target.id==='quadra-sidebar-search'){sidebarQuery=e.target.value;refreshSidebarFilter();return;}
@@ -650,8 +699,7 @@ function onInput(e){
  if(handleAccountingInput(e))return;
  if(e.target.dataset.field==='search'){
   ui.filter=e.target.value;ui.pageIndex=0;
-  const a=e.target.selectionStart,b=e.target.selectionEnd;render();
-  const fresh=$('[data-field="search"]');if(fresh){fresh.focus();fresh.setSelectionRange(a,b);}
+  refreshMovementResults();
  }
 }
 function wrapField(label,inner,hint=''){return `<div class="field"><label>${label}</label>${inner}${hint?`<div class="form-hint" style="margin-top:6px">${hint}</div>`:''}</div>`;}
@@ -1117,7 +1165,7 @@ async function importBackup(){
     }
     state=await fetchJSON('/api/state');
   }
-  ui.month=(state.transactions.map(t=>t.occurred_on.slice(0,7)).filter(Boolean).sort().at(-1))||presentMonth;
+  setPeriodMonth(state.transactions.map(t=>t.occurred_on.slice(0,7)).filter(Boolean).sort().at(-1)||presentMonth);
   render();toast('Importazione completata. Duplicati ignorati.');
  }catch(err){toast('Importazione: '+err.message,true);if(status)status.textContent=err.message;}
  finally{if(btn)btn.disabled=false;}

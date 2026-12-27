@@ -1,8 +1,9 @@
 {
-  "version": "1.4.6",
+  "version": "1.4.7",
   "date": "2026-12-27",
   "changes": [
-    "Importazione degli estratti conto più precisa per Dare e Avere, descrizioni e rimborsi. I nuovi movimenti usano la data locale.",
-    "I giroconti aggiornano le previsioni di entrambi i conti. Nei budget puoi scegliere il mese e distinguere il totale familiare dalla quota personale."
+    "Scegli il mese dal menu senza ripetere l’anno. Mese, trimestre ed esercizio restano allineati.",
+    "In Movimenti puoi combinare più parole, data e importo e azzerare i filtri mantenendo il periodo. Su telefono trovi subito data e importo.",
+    "I conteggi dei bilanci rispettano la persona selezionata. Gli estratti conto seguono il periodo anche quando coprono più mesi."
   ]
 }

@@ -104,15 +104,33 @@ function selectedChartMonths(){
  if(ui.periodMode==='quarter')return Array.from({length:3},(_,i)=>`${ui.year}-${String((ui.quarter-1)*3+i+1).padStart(2,'0')}`);
  return Array.from({length:6},(_,i)=>monthShift(ui.month,i-5));
 }
-function periodPicker(){
- const years=new Set([new Date().getFullYear(),2025,2026,ui.year,Number(ui.month.slice(0,4))]);
+function setPeriodMonth(month){
+ ui.month=month;
+ ui.year=Number(month.slice(0,4));
+ ui.quarter=Math.ceil(Number(month.slice(5,7))/3);
+ ui.pageIndex=0;
+}
+function setPeriodQuarter(q){
+ if(ui.quarter!==q)setPeriodMonth(`${ui.year}-${String(3*q-2).padStart(2,'0')}`);
+ ui.pageIndex=0;
+}
+function periodPicker(yearOnly=false){
+ const current=new Date().getFullYear();
+ const years=new Set([current-1,current,current+1,ui.year-1,ui.year,ui.year+1]);
  for(const x of state.transactions)years.add(Number(x.occurred_on.slice(0,4)));
- for(const y of [...years])years.add(y+1);
- const options=[...years].filter(y=>y>=2020&&y<2100).sort((a,b)=>b-a).map(y=>`<option value="${y}" ${y===ui.year?'selected':''}>${y}</option>`).join('');
- const mode=[['year','Anno'],['quarter','Trimestre'],['month','Mese']].map(([v,label])=>`<button class="period-tab ${ui.periodMode===v?'selected':''}" data-period-mode="${v}">${label}</button>`).join('');
+ for(const x of state.statements||[]){
+  years.add(Number(x.period_start.slice(0,4)));
+  years.add(Number(x.period_end.slice(0,4)));
+ }
+ const options=[...years].filter(y=>y>=1000&&y<=9999).sort((a,b)=>b-a).map(y=>`<option value="${y}" ${y===ui.year?'selected':''}>${y}</option>`).join('');
+ const year=`<label class="period-year-label"><span class="period-year-text">Esercizio</span> <select data-period-year aria-label="Seleziona anno">${options}</select></label>`;
+ if(yearOnly)return `<div class="period-picker annual-picker">${year}</div>`;
+ const modes=[['year','Anno'],['quarter','Trimestre'],['month','Mese']];
+ const mode=modes.map(([v,label])=>`<button class="period-tab ${ui.periodMode===v?'selected':''}" data-period-mode="${v}" aria-pressed="${ui.periodMode===v}">${label}</button>`).join('');
+ const compact=`<select class="period-format" data-period-format aria-label="Periodo">${modes.map(([v,label])=>`<option value="${v}" ${ui.periodMode===v?'selected':''}>${label}</option>`).join('')}</select>`;
  const quarter=ui.periodMode==='quarter'?`<select class="quarter-select-full" data-period-quarter aria-label="Scegli trimestre" title="Trimestre">${[1,2,3,4].map(q=>`<option value="${q}" ${q===ui.quarter?'selected':''}>${q}° trimestre</option>`).join('')}</select><select class="quarter-select-compact" data-period-quarter aria-label="Scegli trimestre" title="Trimestre">${[1,2,3,4].map(q=>`<option value="${q}" ${q===ui.quarter?'selected':''}>${q}° trim.</option>`).join('')}</select>`:'';
- const month=ui.periodMode==='month'?`<div class="month-control"><button data-month="-1" aria-label="Mese precedente">${icon('chevron-left',15)}</button><span class="month-label">${formatMonth(ui.month)}</span><button data-month="1" aria-label="Mese successivo">${icon('chevron-right',15)}</button></div>`:'';
- return `<div class="period-picker" role="group" aria-label="Periodo di bilancio"><label class="period-year-label"><span class="period-year-text">Esercizio</span> <select data-period-year aria-label="Seleziona anno">${options}</select></label><div class="period-tabs">${mode}</div>${quarter||month?`<div class="period-extra">${quarter}${month}</div>`:''}</div>`;
+ const month=ui.periodMode==='month'?`<div class="month-control"><button data-month="-1" aria-label="Mese precedente">${icon('chevron-left',15)}</button><select data-period-month aria-label="Scegli mese">${monthNames.map((name,i)=>`<option value="${i+1}" ${i+1===Number(ui.month.slice(5))?'selected':''}>${name}</option>`).join('')}</select><button data-month="1" aria-label="Mese successivo">${icon('chevron-right',15)}</button></div>`:'';
+ return `<div class="period-picker" role="group" aria-label="Periodo di bilancio">${year}${compact}<div class="period-tabs">${mode}</div>${quarter||month?`<div class="period-extra">${quarter}${month}</div>`:''}</div>`;
 }
 const previousDay=(iso)=>{const d=new Date(iso+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);return d.toISOString().slice(0,10);};
 function ledgerEffects(tx,accountId){
@@ -166,21 +184,20 @@ function householdBalance(day){
 function periodsWithin(year){return Array.from({length:12},(_,i)=>`${year}-${String(i+1).padStart(2,'0')}`);}
 function yearPeriodTable(year){
  const months=periodsWithin(year),incomeTotal=months.reduce((a,m)=>a+income(m),0),spentTotal=months.reduce((a,m)=>a+spend(m),0);
- return `<div class="table-wrap"><table class="data-table"><thead><tr><th>Periodo</th><th>Entrate</th><th>Uscite effettive</th><th>Risultato</th><th>Movimenti</th><th></th></tr></thead><tbody>${months.map((m,i)=>{const inc=income(m),exp=spend(m);return `<tr><td><strong>${monthNames[i]}</strong></td><td class="money positive">${fmt(inc)}</td><td class="money negative">${fmt(exp)}</td><td class="money ${inc>=exp?'positive':'negative'}">${fmt(inc-exp)}</td><td>${monthTx(m).length}</td><td><button class="btn ghost sm" data-open-month="${m}">Apri</button></td></tr>`;}).join('')}</tbody><tfoot><tr><td><strong>Totale esercizio</strong></td><td><strong>${fmt(incomeTotal)}</strong></td><td><strong>${fmt(spentTotal)}</strong></td><td><strong>${fmt(incomeTotal-spentTotal)}</strong></td><td>${state.transactions.filter(t=>t.occurred_on.startsWith(String(year))).length}</td><td></td></tr></tfoot></table></div>`;
+ return `<div class="table-wrap"><table class="data-table"><thead><tr><th>Periodo</th><th>Entrate</th><th>Uscite effettive</th><th>Risultato</th><th>Movimenti</th><th></th></tr></thead><tbody>${months.map((m,i)=>{const inc=income(m),exp=spend(m);return `<tr><td><strong>${monthNames[i]}</strong></td><td class="money positive">${fmt(inc)}</td><td class="money negative">${fmt(exp)}</td><td class="money ${inc>=exp?'positive':'negative'}">${fmt(inc-exp)}</td><td>${scoped(monthTx(m)).length}</td><td><button class="btn ghost sm" data-open-month="${m}">Apri</button></td></tr>`;}).join('')}</tbody><tfoot><tr><td><strong>Totale esercizio</strong></td><td><strong>${fmt(incomeTotal)}</strong></td><td><strong>${fmt(spentTotal)}</strong></td><td><strong>${fmt(incomeTotal-spentTotal)}</strong></td><td>${scoped(state.transactions.filter(t=>t.occurred_on.startsWith(String(year)))).length}</td><td></td></tr></tfoot></table></div>`;
 }
 function renderExercises(){
  const year=ui.year,rows=scoped(state.transactions.filter(t=>t.occurred_on.startsWith(String(year))));
- const inc=sum(incomes(rows)),ex=sum(expenses(rows)),comparison=state.transactions.filter(t=>t.occurred_on.startsWith(String(year-1)));
- const prevIn=sum(incomes(scoped(comparison))),prevOut=sum(expenses(scoped(comparison)));
- const days=state.transactions.filter(t=>t.occurred_on.startsWith(String(year)));
- const quarterRows=[1,2,3,4].map(q=>{const m0=(q-1)*3+1;const a=days.filter(t=>Number(t.occurred_on.slice(5,7))>=m0&&Number(t.occurred_on.slice(5,7))<=m0+2);return {q,inc:sum(incomes(scoped(a))),ex:sum(expenses(scoped(a))),count:a.length};});
- return `${pageHead('Bilancio per esercizi','Ogni anno ha un riepilogo autonomo, con viste mensili e trimestrali.',periodPicker())}${selectOwner()}
+ const inc=sum(incomes(rows)),ex=sum(expenses(rows)),comparison=scoped(state.transactions.filter(t=>t.occurred_on.startsWith(String(year-1))));
+ const prevIn=sum(incomes(comparison)),prevOut=sum(expenses(comparison));
+ const quarterRows=[1,2,3,4].map(q=>{const m0=(q-1)*3+1;const a=rows.filter(t=>Number(t.occurred_on.slice(5,7))>=m0&&Number(t.occurred_on.slice(5,7))<=m0+2);return {q,inc:sum(incomes(a)),ex:sum(expenses(a)),count:a.length};});
+ return `${pageHead('Bilancio per esercizi','Ogni anno ha un riepilogo autonomo, con viste mensili e trimestrali.',periodPicker(true))}${selectOwner()}
  <div class="grid kpis">${kpi('Entrate '+year,fmt(inc),'Solo incassi registrati','arrow-down-right','positive')}${kpi('Uscite '+year,fmt(ex),'Esclusi giroconti e prelievi','arrow-up-right')}${kpi('Risultato economico',fmt(inc-ex),'Non equivale al saldo dei conti','wallet',inc>=ex?'positive':'negative')}${kpi('Movimenti',String(rows.length),'Operazioni dell’esercizio','receipt')}</div>
  <div class="grid two-col section-spacer"><article class="card"><div class="card-top"><div><h2>Andamento annuale ${year}</h2><p class="subheading">Entrate e spese effettive nei dodici mesi</p></div></div>${sumChart(periodsWithin(year))}</article>
  <article class="card"><div class="card-top"><div><h2>Confronto con ${year-1}</h2><p class="subheading">Comparazione indicativa dei movimenti disponibili</p></div></div>
  ${comparison.length?`<div class="stat-lines"><div class="stat-line"><span>Entrate ${year-1}</span><strong>${fmt(prevIn)}</strong></div><div class="stat-line"><span>Entrate ${year}</span><strong>${fmt(inc)}</strong></div><div class="stat-line"><span>Uscite ${year-1}</span><strong>${fmt(prevOut)}</strong></div><div class="stat-line"><span>Uscite ${year}</span><strong>${fmt(ex)}</strong></div></div>`:'<div class="empty">Non ci sono dati dell’anno precedente. Nessun confronto stimato.</div>'}
  <div class="card-foot">Controlla i saldi bancari nella sezione Conti e saldi.</div></article></div>
- <article class="card section-spacer"><div class="card-top"><div><h2>Quattro trimestri</h2><p class="subheading">Per analizzare una stagione senza scorrere i mesi</p></div></div><div class="quarter-grid">${quarterRows.map(x=>`<button class="quarter-card" data-open-quarter="${x.q}"><span>${x.q}° trimestre</span><strong>${fmt(x.inc-x.ex)}</strong><small>Entrate ${fmt(x.inc)} · Uscite ${fmt(x.ex)}</small><small>${x.count} movimenti · Apri periodo</small></button>`).join('')}</div></article>
+ <article class="card section-spacer"><div class="card-top"><div><h2>Quattro trimestri</h2><p class="subheading">Per analizzare una stagione senza scorrere i mesi</p></div></div><div class="quarter-grid">${quarterRows.map(x=>`<button class="quarter-card" data-open-quarter="${x.q}"><span>${x.q}° trimestre</span><strong>${fmt(x.inc-x.ex)}</strong><small>Entrate ${fmt(x.inc)} · Uscite ${fmt(x.ex)}</small><small>${x.count===1?'1 movimento':x.count+' movimenti'} · Apri periodo</small></button>`).join('')}</div></article>
  <article class="card section-spacer"><div class="card-top"><div><h2>Registro mensile ${year}</h2><p class="subheading">Dodici mesi dello stesso esercizio, con totali e collegamenti diretti</p></div></div>${yearPeriodTable(year)}</article>
  <div class="info-strip section-spacer">${icon('info',16)}<span><strong>Risultato economico ≠ saldo bancario.</strong> Per i saldi servono un saldo iniziale verificato e i movimenti attribuiti al conto corretto. Le ricorrenze sono previsioni e non vengono aggiunte alle uscite già registrate.</span></div>`;
 }
@@ -211,15 +228,15 @@ function renderAccounts(){
    ${unavailableAtStart?'<p class="subheading">Saldo di apertura al '+formatDate(start)+' non disponibile. '+(openingInPeriod?'Il saldo finale usa il saldo iniziale registrato e i movimenti successivi; la variazione mostrata riguarda l’intero periodo.':openingKnown&&a.opening_on>end?'Il saldo iniziale è successivo al periodo selezionato.':'Il saldo finale, se disponibile, usa l’ultimo riferimento registrato.')+'</p>':''}
    ${missing?`<p class="account-caution">${icon('alert-circle',14)} ${missing} movimenti di ${esc(a.owner)} senza conto assegnato: il saldo potrebbe essere incompleto.</p>`:''}</article>`;
  }).join('');
- const chosen=state.statements.filter(s=>(accountStmtFilter==='all'||s.account_id===accountStmtFilter)&&s.period_start.slice(0,4)===String(ui.year)).sort((a,b)=>b.period_end.localeCompare(a.period_end));
+ const chosen=state.statements.filter(s=>(accountStmtFilter==='all'||s.account_id===accountStmtFilter)&&s.period_start<=end&&s.period_end>=start).sort((a,b)=>b.period_end.localeCompare(a.period_end));
  return `${pageHead('Conti e riconciliazione','Aggiungi conti, scegli la tipologia e verifica saldi e estratti.',`<button class="btn primary" data-action="add-account">${icon('plus',15)} Nuovo conto</button>`)}${periodPicker()}
- <div class="grid kpis section-spacer">${kpi('Liquidità bancaria',complete?fmt(vals.reduce((a,b)=>a+b,0)):'Da verificare',complete?'Saldi registrati e conti del periodo':'Inserisci i saldi bancari verificati','wallet',complete?'accent':'')}${kpi('Conti bancari',String(bank.length),'Personali, mutuo e cointestati','layers')}${kpi('Estratti conto',String(state.statements.filter(s=>s.period_start.startsWith(String(ui.year))).length),'Registrati per l’esercizio','receipt')}${kpi('Movimenti senza conto',String(unmatched.length),'Non contribuiscono alla riconciliazione','alert-circle',unmatched.length?'negative':'positive')}</div>
+ <div class="grid kpis section-spacer">${kpi('Liquidità bancaria',complete?fmt(vals.reduce((a,b)=>a+b,0)):'Da verificare',complete?'Saldi registrati e conti del periodo':'Inserisci i saldi bancari verificati','wallet',complete?'accent':'')}${kpi('Conti bancari',String(bank.length),'Personali, mutuo e cointestati','layers')}${kpi('Estratti conto',String(chosen.length),'Nel periodo per i conti selezionati','receipt')}${kpi('Movimenti senza conto',String(unmatched.length),'Non contribuiscono alla riconciliazione','alert-circle',unmatched.length?'negative':'positive')}</div>
  <div class="account-section-title"><h2>Conti bancari</h2><div class="right-actions"><button class="btn ghost sm" data-action="add-statement">${icon('receipt',15)} Registra estratto</button><button class="btn primary sm" data-action="add-account">${icon('plus',15)} Aggiungi conto</button></div></div><div class="grid cols-2">${acctCards(bank)}</div>${!bank.length?'<div class="empty">Nessun conto bancario attivo. Aggiungi un conto personale, mutuo o cointestato.</div>':''}
  <div class="account-section-title"><h2>Portafogli contanti</h2><span class="muted" style="font-size:11px">Un prelievo sposta liquidità e non è una spesa</span></div><div class="grid cols-2">${acctCards(cash)}</div>${!cash.length?'<div class="empty">Nessun portafoglio contanti. Puoi aggiungerne uno usando “Nuovo conto”.</div>':''}
  ${archived.length?`<div class="account-section-title"><h2>Conti archiviati</h2><span class="muted" style="font-size:11px">Conservati per non perdere i movimenti storici</span></div><div class="grid cols-2">${acctCards(archived)}</div>`:''}
- <article class="card section-spacer"><div class="card-top"><div><h2>Estratti conto e riconciliazioni</h2><p class="subheading">Periodi mensili o trimestrali, con PDF originale facoltativo.</p></div><button class="btn primary sm" data-action="add-statement">${icon('plus',15)} Nuovo</button></div>
- <div class="tools"><select data-stmt-filter><option value="all">Tutti i conti</option>${state.accounts.filter(a=>a.type==='bank').map(a=>`<option value="${esc(a.id)}" ${accountStmtFilter===a.id?'selected':''}>${esc(a.owner)} · ${esc(a.label)}${!activeAccount(a)?' (archiviato)':''}</option>`).join('')}</select><button class="btn ghost sm" data-nav="file-import">${icon('upload',15)} Importa movimenti</button></div>
- <div class="table-wrap"><table class="data-table"><thead><tr><th>Conto</th><th>Periodo</th><th>Saldo iniziale</th><th>Saldo finale banca</th><th>Saldo calcolato</th><th>Scostamento</th><th></th></tr></thead><tbody>${chosen.map(s=>{const r=reconciliation(s);return `<tr><td>${esc(accountName(s.account_id))}</td><td>${formatDate(s.period_start)} – ${formatDate(s.period_end)}</td><td>${fmt(s.opening_cents)}</td><td>${fmt(s.closing_cents)}</td><td>${fmt(r.calculated)}</td><td><strong class="${r.diff===0?'positive':'negative'}">${r.diff===0?'Quadrato':fmt(r.diff)}</strong></td><td><button class="btn ghost sm" data-stmt-edit="${esc(s.id)}">Apri</button></td></tr>`;}).join('')}</tbody></table></div>${!chosen.length?'<div class="empty">Nessun estratto conto per l’anno selezionato.</div>':''}
+ <article class="card section-spacer"><div class="card-top"><div><h2>Estratti conto e riconciliazioni</h2><p class="subheading">Estratti che coprono anche solo una parte del periodo selezionato.</p></div><button class="btn primary sm" data-action="add-statement">${icon('plus',15)} Nuovo</button></div>
+ <div class="tools"><select data-stmt-filter aria-label="Conto degli estratti"><option value="all">Tutti i conti</option>${state.accounts.filter(a=>a.type==='bank').map(a=>`<option value="${esc(a.id)}" ${accountStmtFilter===a.id?'selected':''}>${esc(a.owner)} · ${esc(a.label)}${!activeAccount(a)?' (archiviato)':''}</option>`).join('')}</select><button class="btn ghost sm" data-nav="file-import">${icon('upload',15)} Importa movimenti</button></div>
+ <div class="table-wrap"><table class="data-table"><thead><tr><th>Conto</th><th>Periodo</th><th>Saldo iniziale</th><th>Saldo finale banca</th><th>Saldo calcolato</th><th>Scostamento</th><th></th></tr></thead><tbody>${chosen.map(s=>{const r=reconciliation(s);return `<tr><td>${esc(accountName(s.account_id))}</td><td>${formatDate(s.period_start)} – ${formatDate(s.period_end)}</td><td>${fmt(s.opening_cents)}</td><td>${fmt(s.closing_cents)}</td><td>${fmt(r.calculated)}</td><td><strong class="${r.diff===0?'positive':'negative'}">${r.diff===0?'Quadrato':fmt(r.diff)}</strong></td><td><button class="btn ghost sm" data-stmt-edit="${esc(s.id)}">Apri</button></td></tr>`;}).join('')}</tbody></table></div>${!chosen.length?'<div class="empty">Nessun estratto per questo conto e periodo.</div>':''}
  <div class="card-foot"><span>La differenza è il saldo bancario finale meno quello calcolato dai movimenti.</span><span>${chosen.length} estratti</span></div></article>
  <div class="info-strip section-spacer">${icon('shield',16)}<span><strong>Rimozione sicura:</strong> un conto senza collegamenti può essere eliminato definitivamente. Se ha movimenti, rate o estratti, Quadra lo archivia e mantiene tutte le registrazioni.</span></div>`;
 }
@@ -358,8 +375,8 @@ function openStatementEditor(id=null,accountId='',month=''){
 function handleAccountingClick(e){
  const mobileGoto=e.target.closest('[data-mobile-go]');if(mobileGoto){closeModal(mobileGoto.closest('.modal-backdrop'));ui.page=mobileGoto.dataset.mobileGo;sidebarRevealPage(ui.page);ui.pageIndex=0;location.hash=ui.page;render();return true;}
  const mode=e.target.closest('[data-period-mode]');if(mode){ui.periodMode=mode.dataset.periodMode;ui.pageIndex=0;render();return true;}
- const openM=e.target.closest('[data-open-month]');if(openM){ui.month=openM.dataset.openMonth;ui.year=Number(ui.month.slice(0,4));ui.periodMode='month';ui.page='overview';location.hash='overview';render();return true;}
- const openQ=e.target.closest('[data-open-quarter]');if(openQ){ui.quarter=Number(openQ.dataset.openQuarter);ui.periodMode='quarter';ui.page='overview';location.hash='overview';render();return true;}
+ const openM=e.target.closest('[data-open-month]');if(openM){setPeriodMonth(openM.dataset.openMonth);ui.periodMode='month';ui.page='overview';location.hash='overview';render();return true;}
+ const openQ=e.target.closest('[data-open-quarter]');if(openQ){setPeriodQuarter(Number(openQ.dataset.openQuarter));ui.periodMode='quarter';ui.page='overview';location.hash='overview';render();return true;}
  const editAcct=e.target.closest('[data-account-edit]');if(editAcct){openAccountEditor(editAcct.dataset.accountEdit);return true;}
  const removeAcct=e.target.closest('[data-account-remove]');if(removeAcct){removeAccount(removeAcct.dataset.accountRemove);return true;}
  const restoreAcct=e.target.closest('[data-account-restore]');if(restoreAcct){restoreAccount(restoreAcct.dataset.accountRestore);return true;}
@@ -378,10 +395,12 @@ function handleAccountingClick(e){
  return false;
 }
 function handleAccountingChange(e){
- if(e.target.matches('[data-period-year]')){ui.year=Number(e.target.value);ui.month=`${ui.year}-${ui.month.slice(5,7)}`;ui.pageIndex=0;render();return true;}
- if(e.target.matches('[data-period-quarter]')){ui.quarter=Number(e.target.value);ui.pageIndex=0;render();return true;}
+ if(e.target.matches('[data-period-format]')){ui.periodMode=e.target.value;ui.pageIndex=0;render();return true;}
+ if(e.target.matches('[data-period-year]')){setPeriodMonth(`${e.target.value}-${ui.month.slice(5)}`);render();return true;}
+ if(e.target.matches('[data-period-month]')){setPeriodMonth(`${ui.year}-${e.target.value.padStart(2,'0')}`);render();return true;}
+ if(e.target.matches('[data-period-quarter]')){setPeriodQuarter(Number(e.target.value));render();return true;}
  if(e.target.matches('[data-stmt-filter]')){accountStmtFilter=e.target.value;render();return true;}
- if(e.target.matches('[data-account-filter]')){ui.accountFilter=e.target.value;ui.pageIndex=0;render();return true;}
+ if(e.target.matches('[data-account-filter]')){ui.accountFilter=e.target.value;ui.pageIndex=0;refreshMovementResults();return true;}
  if(e.target.matches('#bank-file')){importSession.file=e.target.files?.[0]||null;importSession.parsed=null;importSession.candidates=[];return true;}
  if(e.target.matches('[data-import-sheet]')){importSession.sheet=e.target.value;loadImportFile(importSession.sheet);return true;}
  if(e.target.matches('[data-import-account]')){importSession.accountId=e.target.value;buildCandidates();render();return true;}
@@ -606,7 +625,7 @@ async function commitImport(){
   state.transactions=[...nowExisting,...newItems];
   try{await persistLocal();}catch(err){state.transactions=nowExisting;throw err;}
   const lastMonth=newItems.map(t=>t.occurred_on.slice(0,7)).sort().at(-1);
-  ui.year=Number(lastMonth.slice(0,4));ui.month=lastMonth;ui.periodMode='month';
+  setPeriodMonth(lastMonth);ui.periodMode='month';
   importSession.candidates=[];importSession.parsed=null;importSession.file=null;
   render();toast(`${newItems.length} movimenti importati. Backup preventivo creato in backup/.`);
   const offer=document.createElement('button');

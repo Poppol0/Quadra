@@ -90,11 +90,10 @@ function renderPaymentSlotList(slots,emptyMessage){
   if(!slots.length)return `<div class="empty">${esc(emptyMessage)}</div>`;
   return `<div class="payment-slot-list">${slots.map(s=>`<div class="payment-slot"><span class="payment-slot-date">${formatDate(s.date)}</span><div class="payment-slot-main"><strong>${esc(s.title)}</strong><span>${esc(s.owner)}${s.number?` · rata ${s.number} di ${s.total}`:''} · ${esc(categoryLabel(s.category))}</span></div><strong class="${s.movement_kind==='income'?'positive':''}">${s.movement_kind==='income'?'+ ':''}${fmt(s.amount_cents)}</strong><button class="btn ghost sm" data-confirm-slot="${s.kind}|${esc(s.id)}|${esc(s.slot)}">Conferma</button></div>`).join('')}</div>`;
 }
-function renderPaymentPlaceholders(){
+function renderPaymentPlaceholders(matches=movementFilter()){
   if(ui.attachmentsOnly)return '';
   const {start,end}=selectedPeriod();
-  let pending=pendingPaymentSlots(start,end).filter(s=>(ui.kind==='all'||ui.kind===(s.movement_kind||'expense'))&&(ui.owner==='Famiglia'||s.owner===ui.owner)&&(ui.category==='Tutte'||ui.category===s.category)&&(ui.accountFilter==='all'||(ui.accountFilter==='unassigned'?!s.account_id:ui.accountFilter===s.account_id)));
-  const q=ui.filter.trim().toLowerCase();if(q)pending=pending.filter(s=>[s.title,s.owner,categoryLabel(s.category,true)].join(' ').toLowerCase().includes(q));
+  const pending=pendingPaymentSlots(start,end).filter(matches);
   if(!pending.length)return '';
   const limit=25;
   return `<details class="pending-box"><summary>${pending.length} movimenti previsti da confermare</summary><div class="pending-heading"><div><p>Non sono ancora contabilizzati. Conferma l’entrata o l’uscita, oppure collegala a un movimento già importato.</p></div><button class="btn ghost sm" data-nav="recurring">Scadenze e rate</button></div>
@@ -126,7 +125,7 @@ function openInstallmentModal(id=null,preset='installment'){
   const body=`${wrapField('Nome dell’acquisto / esercente',formInput('title',p.title,'text','required maxlength="120" placeholder="Esempio: acquisto PayPal"'))}
   ${wrapField('Tipo di piano',`<select name="schedule_type">${['installment','financing','mortgage'].map(t=>`<option value="${t}" ${paymentPlanType(p)===t?'selected':''}>${scheduleTypeLabel(t)}</option>`).join('')}</select>`)}
   ${financeToggleMarkup()}
-  <div class="field-row">${wrapField('Importo di ogni rata (€)',moneyInput('amount_eur',num(p.amount_cents)))}${wrapField('Numero totale rate',formInput('installment_count',p.installment_count,'number','required min="2" max="240"'))}</div>
+  <div class="field-row">${wrapField('Importo di ogni rata (€)',moneyInput('amount_eur',num(p.amount_cents)))}${wrapField('Numero totale rate (2–240)',formInput('installment_count',p.installment_count,'number','required min="2" max="240"'))}</div>
   <div class="field-row">${wrapField('Prima scadenza',formInput('first_due_on',p.first_due_on,'date','required'))}${wrapField('Cadenza',`<select name="interval_months">${[[1,'Ogni mese'],[2,'Ogni 2 mesi'],[3,'Ogni 3 mesi'],[6,'Ogni 6 mesi'],[12,'Ogni anno']].map(([v,l])=>`<option value="${v}" ${Number(p.interval_months)===v?'selected':''}>${l}</option>`).join('')}</select>`)}</div>
   <div class="field-row">${wrapField('Pagato da',formSelect('owner',ownerOptions(p.owner,false),p.owner))}${wrapField('Categoria',`<select name="category">${categoryOptions(p.category)}</select>`)}</div>
   <div class="field-row">${wrapField('Rate già pagate (prima del monitoraggio)',formInput('paid_before',p.paid_before,'number','required min="0" max="240"'),'Per rate già saldate altrove: non verranno create nuove spese. Gli addebiti storici restano nel registro.')}${wrapField('Conto di addebito',`<select name="account_id"><option value="">Da assegnare alla conferma</option>${opts.map(a=>`<option value="${esc(a.id)}" ${a.id===p.account_id?'selected':''}>${esc(a.owner)} · ${esc(a.label)}</option>`).join('')}</select>`)}</div>
