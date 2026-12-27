@@ -8,9 +8,14 @@ const currency = new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR',
 // default. Insert a group separator only inside an ungrouped integer part.
 const fmt = (c) => currency.formatToParts((Number(c)||0)/100).map(p=>p.type==='integer'?p.value.replace(/\B(?=(\d{3})+(?!\d))/g,'.'):p.value).join('');
 const num = (c) => (Number(c)||0)/100;
-const now = new Date();
-const today = now.toISOString().slice(0,10);
-const presentMonth = today.slice(0,7);
+function localDay(date=new Date()){
+ return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+}
+let today=localDay(),presentMonth=today.slice(0,7);
+function refreshLocalDay(){
+ today=localDay();
+ presentMonth=today.slice(0,7);
+}
 const monthNames = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
 const formatMonth = (m) => { const [y,mo]=m.split('-').map(Number);return `${monthNames[mo-1]} ${y}`; };
 const formatDate = (d) => { if(!d)return '-';const [y,m,da]=String(d).slice(0,10).split('-');return `${da}/${m}/${y}`; };
@@ -145,6 +150,8 @@ async function init() {
   ui.month=last || presentMonth;ui.year=Number(ui.month.slice(0,4));ui.quarter=Math.ceil(Number(ui.month.slice(5,7))/3);
   if(ui.page==='payments')ui.page='recurring'; // Compatibilita con vecchi link salvati.
   if(!PAGES.some(x=>x.id===ui.page))ui.page='overview';
+  document.addEventListener('visibilitychange',refreshLocalDay);
+  window.addEventListener('focus',refreshLocalDay);
   document.addEventListener('click',onClick);
   document.addEventListener('keydown',handleSidebarKeydown);
   window.addEventListener('resize',syncSidebarViewport);
@@ -317,6 +324,7 @@ function bottomNav(){
  }).join('')}</nav>`;
 }
 function render(){
+ refreshLocalDay();
  const checks=controlData();
  const page=PAGES.find(p=>p.id===ui.page)||PAGES[0];
  $('#app').innerHTML=`<div class="layout${sidebarCompact()?' sidebar-compact':''}">${navigation(checks)}<main class="main"><header class="topbar"><div class="breadcrumbs"><span>Il tuo spazio</span>${icon('chevron-right',13)}<strong>${page.label}</strong></div><div class="mobile-top"><span class="brand-symbol quadra-brand">${quadraMark(32)}</span><span class="brand-title">Quadra</span></div><div class="top-actions"><span class="status-tag head-desktop">Offline sul PC</span><button class="icon-btn" data-action="theme" title="Scegli tema">${icon('palette',17)}</button><button class="btn primary desktop-add" data-action="add-tx">${icon('plus',16)}<span>Nuovo movimento</span></button></div></header>${infoStrip()}<section id="page-content">${renderPage(checks)}</section></main>${bottomNav()}</div>`;
@@ -429,10 +437,17 @@ function heatmap(rows){const [y,m]=ui.month.split('-').map(Number),max=new Date(
 }
 function renderBudgets(){
  const budgets=state.budgets.filter(b=>ui.owner==='Famiglia'||b.owner===ui.owner||b.owner==='Famiglia');
- const monthRows=scoped(monthTx());
- return `${pageHead('Budget mensili','Definite voi i limiti: nessun budget viene inventato automaticamente.',`<button class="btn primary" data-action="add-budget">${icon('plus',15)} Nuovo budget</button>`)}${selectOwner()}
- ${!budgets.length?`<article class="card"><div class="empty">Non avete ancora assegnato un limite alle categorie.<br>Potete partire dalla spesa alimentare, dai trasporti o dal tempo libero, senza cambiare il registro delle spese.</div><div style="display:flex;justify-content:center"><button class="btn primary" data-action="add-budget">Crea il primo budget</button></div></article>`:`<div class="grid cols-2">${budgets.map(b=>{const spent=sum(expenses(monthRows.filter(t=>t.category===b.category&&(b.owner==='Famiglia'||t.owner===b.owner))));const ratio=b.amount_cents?spent/b.amount_cents:0;const cl=ratio>1?'rose':ratio>.8?'warn':'';
- return `<article class="card"><div class="card-top"><div><h2>${esc(categoryLabel(b.category,true))}</h2><p class="subheading">${esc(b.owner)} / ${esc(b.note||'Limite mensile')}</p></div><button class="tiny-btn" data-edit-budget="${esc(b.id)}">${icon('edit',16)}</button></div><div class="wide-number">${fmt(spent)} <span class="muted" style="font-size:13px;font-weight:400">di ${fmt(b.amount_cents)}</span></div><div class="progress ${cl}" style="margin-top:22px;height:9px"><i style="width:${Math.min(100,ratio*100)}%"></i></div><div class="card-foot"><span>${Math.round(ratio*100)}% utilizzato</span><strong>${fmt(b.amount_cents-spent)} residui</strong></div></article>`;}).join('')}</div>`}
+ const month=ui.budgetMonth||presentMonth,monthRows=monthTx(month);
+ const picker=`<div class="month-control" role="group" aria-label="Mese del budget">
+  <button type="button" data-budget-shift="-1" aria-label="Mese precedente">${icon('chevron-left',15)}</button>
+  <span class="month-label">${formatMonth(month)}</span>
+  <button type="button" data-budget-shift="1" aria-label="Mese successivo">${icon('chevron-right',15)}</button>
+ </div>`;
+ return `${pageHead('Budget mensili','Definite voi i limiti: nessun budget viene inventato automaticamente.',`<button class="btn primary" data-action="add-budget">${icon('plus',15)} Nuovo budget</button>`)}<div class="selection-bar">${picker}${month!==presentMonth?'<button class="btn ghost sm" data-budget-shift="0">Mese corrente</button>':''}</div>${selectOwner()}
+ ${!budgets.length?`<article class="card"><div class="empty">Non avete ancora assegnato un limite alle categorie.<br>Potete partire dalla spesa alimentare, dai trasporti o dal tempo libero, senza cambiare il registro delle spese.</div><div style="display:flex;justify-content:center"><button class="btn primary" data-action="add-budget">Crea il primo budget</button></div></article>`:`<div class="grid cols-2">${budgets.map(b=>{const spent=budgetSpent(b,monthRows);
+ const share=b.owner==='Famiglia'&&ui.owner!=='Famiglia'?`<p class="form-hint">Di cui ${esc(ui.owner)}: ${fmt(budgetSpent({...b,owner:ui.owner},monthRows))}</p>`:'';
+ const ratio=b.amount_cents?spent/b.amount_cents:0;const cl=ratio>1?'rose':ratio>.8?'warn':'';
+ return `<article class="card"><div class="card-top"><div><h2>${esc(categoryLabel(b.category,true))}</h2><p class="subheading">${esc(b.owner)} / ${esc(b.note||'Limite mensile')}</p></div><button class="tiny-btn" data-edit-budget="${esc(b.id)}">${icon('edit',16)}</button></div><div class="wide-number">${fmt(spent)} <span class="muted" style="font-size:13px;font-weight:400">di ${fmt(b.amount_cents)}</span></div>${share}<div class="progress ${cl}" style="margin-top:22px;height:9px"><i style="width:${Math.min(100,ratio*100)}%"></i></div><div class="card-foot"><span>${Math.round(ratio*100)}% utilizzato</span><strong>${spent>b.amount_cents?fmt(spent-b.amount_cents)+' oltre il limite':fmt(b.amount_cents-spent)+' residui'}</strong></div></article>`;}).join('')}</div>`}
  <div class="info-strip section-spacer">${icon('info',15)}<span>I budget sono obiettivi mensili; le spese effettive arrivano dai movimenti. Impostare un budget non genera un pagamento e non modifica i saldi.</span></div>`;
 }
 function renderGoals(){
@@ -555,11 +570,19 @@ async function saveBackupToFolder(){
 }
 
 function onClick(e){
+ refreshLocalDay();
  if(handleSidebarClick(e))return;
  if(ui.page==='finance'&&financeClick(e))return;
  const ctl=e.target.closest("[data-control-expand],[data-control-transfer],[data-control-payment],[data-control-duplicate]");if(ctl){if(ctl.dataset.controlExpand){const k=ctl.dataset.controlExpand;if(controlExpanded.has(k))controlExpanded.delete(k);else controlExpanded.add(k);render();}else if(ctl.dataset.controlTransfer)void controlReconcileTransfer(ctl.dataset.controlTransfer);else if(ctl.dataset.controlPayment)void controlAssociatePayment(ctl.dataset.controlPayment);else if(ctl.dataset.controlDuplicate)void controlConfirmDuplicate(ctl.dataset.controlDuplicate);return;}
  const themeChoice=e.target.closest('[data-set-theme]');if(themeChoice){applyTheme(themeChoice.dataset.setTheme);themeChoice.closest('.modal-backdrop')?.remove();render();toast('Tema aggiornato');return;}
  const nav=e.target.closest('[data-nav]');if(nav){ui.page=nav.dataset.nav;sidebarRevealPage(ui.page);ui.pageIndex=0;location.hash=ui.page;render();window.scrollTo(0,0);return;}
+ const budgetShift=e.target.closest('[data-budget-shift]');
+ if(budgetShift){
+  const shift=Number(budgetShift.dataset.budgetShift);
+  ui.budgetMonth=shift?monthShift(ui.budgetMonth||presentMonth,shift):null;
+  if(ui.budgetMonth===presentMonth)ui.budgetMonth=null;
+  render();return;
+ }
  const month=e.target.closest('[data-month]');if(month){ui.month=monthShift(ui.month,Number(month.dataset.month));ui.year=Number(ui.month.slice(0,4));ui.quarter=Math.ceil(Number(ui.month.slice(5,7))/3);ui.pageIndex=0;render();return;}
  const forecast=e.target.closest('[data-forecast-period]');if(forecast){ui.forecastPeriod=forecast.dataset.forecastPeriod;render();return;}
  if(handleScheduleClick(e))return;
@@ -877,6 +900,7 @@ async function uploadAttachment(txid,file,tag){
 }
 
 function openModal(table,id=null,preset='other'){
+ refreshLocalDay();
  const existing=state[table]?.find(x=>x.id===id)||null;
  const isEdit=!!existing;
  let title='',body='';

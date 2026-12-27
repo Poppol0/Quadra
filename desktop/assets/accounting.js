@@ -385,14 +385,24 @@ function handleAccountingChange(e){
  if(e.target.matches('#bank-file')){importSession.file=e.target.files?.[0]||null;importSession.parsed=null;importSession.candidates=[];return true;}
  if(e.target.matches('[data-import-sheet]')){importSession.sheet=e.target.value;loadImportFile(importSession.sheet);return true;}
  if(e.target.matches('[data-import-account]')){importSession.accountId=e.target.value;buildCandidates();render();return true;}
- if(e.target.matches('[data-import-map]')){const k=e.target.dataset.importMap;importSession.mapping[k]=e.target.value==='none'?-1:Number(e.target.value);buildCandidates();render();return true;}
+ if(e.target.matches('[data-import-map]')){
+   const k=e.target.dataset.importMap,map=importSession.mapping;
+   map[k]=e.target.value==='none'?-1:Number(e.target.value);
+   if(map[k]>=0){
+     if(k==='amount')map.debit=map.credit=-1;
+     else if(k==='debit'||k==='credit')map.amount=-1;
+   }
+   buildCandidates();render();return true;
+ }
  const row=e.target.closest('[data-import-row]');
  if(row){const c=importSession.candidates[Number(row.dataset.importRow)];if(!c)return true;const col=e.target.dataset.importCol;
    if(col==='selected')c.selected=e.target.checked;
    else if(col==='kind')c.kind=e.target.value;
    else if(col==='category')c.category=e.target.value;
    else if(col==='method')c.payment_method=e.target.value;
-   const summary=$('#import-count');if(summary)summary.textContent=importSession.candidates.filter(x=>x.selected).length+' movimenti selezionati';
+   const count=importSession.candidates.filter(x=>x.selected).length;
+   const summary=$('#import-count');if(summary)summary.textContent=count===1?'1 movimento selezionato':count+' movimenti selezionati';
+   const submit=$('[data-action="commit-bank-import"]');if(submit&&!importSession.saving)submit.disabled=!count;
    return true;
  }
  return false;
@@ -415,29 +425,44 @@ function parseBankDate(raw){
 }
 function inferHeader(parsed){
  const rows=parsed.rows.slice(0,14);
- const dict=[['date',/^(data( contabile| operazione| valuta)?|date|posting date|operation date)$/i],['desc',/(operazione|descrizione|causale|movimento|description|esercente|dettagli)/i],['amount',/^(dare|importo|importo eur|amount|somma|valore|netto)$/i],['debit',/^(addebiti|uscite|debit|dare\/uscite)$/i],['credit',/^(accrediti|entrate|credit|avere)$/i],['notes',/^(note|annotazioni|riferimento|dettagli operazione)$/i],['category',/^categori[ae]/i]];
+ const description=/(operazione|descrizione|causale|movimento|description|merchant|esercente|dettagli)/i;
+ const dict=[
+  ['date',/^(data( contabile| operazione| valuta)?|date|posting date|operation date)$/i],
+  ['desc',description],
+  ['amount',/^(importo|amount|somma|valore|netto)$/i],
+  ['debit',/^(addebit[oi]|uscit[ae]|debit|dare|dare\s*\/\s*uscite)$/i],
+  ['credit',/^(accredit[oi]|entrat[ae]|credit|avere|avere\s*\/\s*entrate)$/i],
+  ['notes',/^(note|annotazioni|riferimento|dettagli operazione)$/i],['category',/^categori[ae]/i]
+ ];
+ const clean=x=>String(x??'').trim().replace(/\s+/g,' ').replace(/\s*(?:\(\s*(?:eur|€)\s*\)|eur|€)$/i,'').trim();
  let best={idx:0,score:-1};
  for(let ri=0;ri<rows.length;ri++){
-  const cells=rows[ri].cells.map(x=>String(x).trim());let score=0;
+  const cells=rows[ri].cells.map(clean);let score=0;
   for(const [,rx] of dict)if(cells.some(c=>rx.test(c)))score++;
   if(score>best.score)best={idx:ri,score};
  }
- const header=rows[best.idx]?.cells||[];
- let mapping={header:best.idx,date:-1,desc:-1,amount:-1,debit:-1,credit:-1,notes:-1,category:-1};
- for(const [key,rx] of dict){let i=header.findIndex(x=>rx.test(String(x).trim()));if(i>=0)mapping[key]=i;}
- // If no obvious descriptions, select the second column. Dates and amounts
- // stay unresolved rather than guessing high-stakes numbers.
- if(mapping.desc<0&&header.length>1)mapping.desc=1;
+ const header=(rows[best.idx]?.cells||[]).map(clean);
+ const mapping={header:best.idx};
+ for(const [key,rx] of dict)mapping[key]=header.findIndex(x=>rx.test(x));
+ // A date header such as "Data operazione" must never supply the merchant.
+ const excluded=new Set([mapping.date,mapping.amount,mapping.debit,mapping.credit,mapping.category]);
+ const usable=i=>!excluded.has(i)&&!/^data\b|\bdate$/i.test(header[i]);
+ const exact=header.findIndex((x,i)=>usable(i)&&/^(descrizione|causale|esercente|description|merchant)$/i.test(x));
+ mapping.desc=exact>=0?exact:header.findIndex((x,i)=>usable(i)&&i!==mapping.notes&&description.test(x));
+ if(mapping.desc<0&&header.length>1&&usable(1))mapping.desc=1;
+ if(mapping.desc===mapping.notes)mapping.notes=-1;
+ if(mapping.debit>=0&&mapping.credit>=0)mapping.amount=-1;
+ else if(mapping.amount>=0)mapping.debit=mapping.credit=-1;
  return mapping;
 }
 function importCell(row,index){return index<0?'':String(row?.cells?.[index]??'').trim();}
 function parseSignedAmount(row,map){
  if(map.amount>=0){const v=importCell(row,map.amount);if(!v)return null;return signedCents(v);}
  const debit=importCell(row,map.debit),credit=importCell(row,map.credit);
- if(!debit&&!credit)return null;
- if(debit&&credit){const d=signedCents(debit),c=signedCents(credit);return c-Math.abs(d);}
- if(debit)return -Math.abs(signedCents(debit));
- return Math.abs(signedCents(credit));
+ const d=debit?Math.abs(signedCents(debit)):0,c=credit?Math.abs(signedCents(credit)):0;
+ // Do not collapse two amounts on one row into an invented net movement.
+ if(d&&c)return null;
+ return c||-d;
 }
 function findImportCategory(text){
  const name=normMerchant(text);if(!name)return null;
@@ -453,6 +478,11 @@ function categorySuggestion(merchant,rawCategory){
  if(label&&distinct.length===1&&saved.length>=1)return {category:distinct[0],kind:'',from:'storico'};
  return {category:findImportCategory(rawCategory)||'',kind:'',from:''};
 }
+function importDirection(t){
+ if(t.kind==='income'||(t.kind==='transfer'&&t.account_direction==='in'))return 1;
+ if(['expense','withdrawal','investment','transfer'].includes(t.kind))return -1;
+ return 0;
+}
 function candidateIsDuplicate(c,earlier){
  if(Array.isArray(earlier.reconciliation_originals)&&earlier.reconciliation_originals.some(t=>candidateIsDuplicate(c,t)))return true;
  const similar=(a,b)=>{
@@ -461,6 +491,7 @@ function candidateIsDuplicate(c,earlier){
    if(a.length>12&&b.length>12&&(a.includes(b)||b.includes(a)))return true;
    return false;
  };
+ if(importDirection(c)*importDirection(earlier)<0)return false;
  if(c.source_key&&earlier.source_key===c.source_key)return true;
  if(c.occurred_on!==earlier.occurred_on||c.amount_cents!==earlier.amount_cents||c.owner!==earlier.owner)return false;
  // Do not treat two unrelated purchases of equal value as duplicates.
@@ -470,21 +501,29 @@ function candidateIsDuplicate(c,earlier){
 function buildCandidates(){
  const session=importSession,parsed=session.parsed;if(!parsed||!session.mapping)return;
  const map=session.mapping;const account=accountById(session.accountId);if(!account)return;
- const existing=[...state.transactions];const staged=[];session.invalid=0;
+ session.invalid=0;session.candidates=[];session.mappingError='';
+ const used=[map.date,map.desc,...(map.amount>=0?[map.amount]:[map.debit,map.credit])].filter(i=>i>=0);
+ if(map.date<0||map.desc<0||used.length<3||new Set(used).size!==used.length){
+  session.mappingError='Scegli colonne distinte per data, descrizione e importi.';
+  return;
+ }
+ const existing=[...state.transactions];const staged=[];
  const isLegacy=/^EC-/i.test(parsed.sheet);
  let referenceIndex=0;
  for(let i=map.header+1;i<parsed.rows.length;i++){
   const row=parsed.rows[i],rawDate=importCell(row,map.date),date=parseBankDate(rawDate),merchant=importCell(row,map.desc);
   let signed;
   try{signed=parseSignedAmount(row,map);}catch(err){signed=null;}
-  if(!date||signed===null||signed===0||!merchant){if([rawDate,merchant,importCell(row,map.amount)].some(Boolean))session.invalid++;continue;}
+  if(!date||signed===null||signed===0||!merchant){if([rawDate,merchant,importCell(row,map.amount),importCell(row,map.debit),importCell(row,map.credit)].some(Boolean))session.invalid++;continue;}
   const note=importCell(row,map.notes),originalCat=importCell(row,map.category);
   const hint=categorySuggestion(merchant,originalCat);
   let kind=signed>=0?'income':'expense';
   const combined=normMerchant(merchant+' '+note);
   if(signed<0&&/prelievo (bancomat|contant|carta|sportello|atm)|prelievo bancomat|^prelievo$/.test(combined)&&!/commission|comm |canone/.test(combined))kind='withdrawal';
   if(signed<0&&/giroconto|trasferimento tra (miei|propri) conti|versamento a conto mutuo/.test(combined))kind='transfer';
-  if(hint.kind)kind=hint.kind;
+  // A rule for purchases must not turn a refund into a second purchase.
+  const direction=signed>0?'in':'out';
+  if(hint.kind&&importDirection({kind:hint.kind,account_direction:direction})*signed>=0)kind=hint.kind;
   const amount=Math.abs(signed);
   const payment_method=/carta|pagamento pos|bancomat|card|visa|mastercard/.test(combined)?'debit':/bonifico|giroconto/.test(combined)?'bank_transfer':'bank';
   const source_key=isLegacy?`${parsed.sheet}:${row.source_row}`:'';
@@ -518,7 +557,7 @@ function mappingControls(){
  const columns=Array.from({length:Math.min(35,Math.max(labels.length,parsed.rows.slice(0,10).reduce((n,r)=>Math.max(n,r.cells.length),0)))},(_,i)=>({i,label:(labels[i]||'Colonna '+(i+1)).slice(0,42)}));
  const selector=(field,caption)=>wrapField(caption,`<select data-import-map="${field}"><option value="none">Non presente</option>${columns.map(c=>`<option value="${c.i}" ${mapping[field]===c.i?'selected':''}>${c.i+1}. ${esc(c.label)}</option>`).join('')}</select>`);
  const header=wrapField('Riga intestazioni',`<select data-import-map="header">${parsed.rows.slice(0,15).map((r,i)=>`<option value="${i}" ${mapping.header===i?'selected':''}>Riga ${r.source_row}: ${esc(r.cells.slice(0,3).join(' · ').slice(0,68))}</option>`).join('')}</select>`);
- return `<div class="import-mapping"><h3>Associa le colonne del file</h3><p class="form-hint">Per importi con segno usa “Importo unico”; se il file ha due colonne separate usa “Uscite” e “Entrate”.</p><div class="mapping-grid">${header}${selector('date','Data *')}${selector('desc','Descrizione *')}${selector('amount','Importo unico')}${selector('debit','Uscite')}${selector('credit','Entrate')}${selector('notes','Note')}${selector('category','Categoria originale')}</div></div>`;
+ return `<div class="import-mapping"><h3>Associa le colonne del file</h3><p class="form-hint">Per importi con segno usa “Importo unico”. Se hai due colonne, associa Dare a “Uscite” e Avere a “Entrate”.</p><div class="mapping-grid">${header}${selector('date','Data *')}${selector('desc','Descrizione *')}${selector('amount','Importo unico')}${selector('debit','Uscite')}${selector('credit','Entrate')}${selector('notes','Note')}${selector('category','Categoria originale')}</div></div>`;
 }
 function renderImportPage(){if(!state.accounts.some(a=>a.id===importSession.accountId&&activeAccount(a)&&a.type==='bank'))importSession.accountId=state.accounts.find(a=>a.type==='bank'&&activeAccount(a))?.id||'';
  const session=importSession,parsed=session.parsed,rows=session.candidates;
@@ -532,7 +571,8 @@ function renderImportPage(){if(!state.accounts.some(a=>a.id===importSession.acco
  <div class="import-actions"><button class="btn primary" data-action="parse-bank-file">${icon('upload',15)} Leggi e prepara anteprima</button><span class="form-hint" id="import-feedback">Il file viene letto soltanto da Quadra sul tuo PC.</span></div>
  ${parsed?`<div class="import-sheet-bar"><div class="field"><label>Foglio</label><select data-import-sheet>${parsed.sheets.map(name=>`<option value="${esc(name)}" ${name===parsed.sheet?'selected':''}>${esc(name)}</option>`).join('')}</select></div><span class="badge ${parsed.truncated?'warn':'soft'}">${parsed.rows.length} righe lette${parsed.truncated?' · limite raggiunto':''}</span></div>${mappingControls()}`:''}</article>
  ${parsed?`<article class="card section-spacer"><div class="card-top"><div><h2>2. Rivedi e seleziona</h2><p class="subheading">I sospetti duplicati e i possibili giroconti non vengono importati automaticamente: li puoi selezionare dopo averli controllati.</p></div><span class="badge soft">${rows.length} movimenti validi</span></div>
- ${session.invalid?`<p class="account-caution">${session.invalid} righe non convertite: date, importi o descrizioni assenti / non validi. I totali potrebbero essere parziali.</p>`:''}
+ ${session.mappingError?`<p class="account-caution" role="alert">${esc(session.mappingError)}</p>`:''}
+ ${session.invalid?`<p class="account-caution">${session.invalid} righe non convertite: date, importi o descrizioni assenti o non validi, oppure entrate e uscite sulla stessa riga. I totali potrebbero essere parziali.</p>`:''}
  <div class="import-stats"><div><strong>${rows.length}</strong><small>Candidati</small></div><div><strong>${duplicate}</strong><small>Possibili doppioni</small></div><div><strong>${caution}</strong><small>Da controllare</small></div><div><strong id="import-count">${selected} movimenti selezionati</strong><small>Pronti per l’importazione</small></div></div>
  ${rows.length?`<div class="table-wrap import-table"><table class="data-table"><thead><tr><th>Usa</th><th>Data</th><th>Descrizione</th><th>Importo</th><th>Tipo</th><th>Categoria</th><th>Stato</th></tr></thead><tbody>${rows.map((c,i)=>`<tr data-import-row="${i}" class="${c.status!=='Nuovo'?'row-warn':''}"><td><input type="checkbox" data-import-col="selected" ${c.selected?'checked':''} aria-label="Importa movimento ${i+1}"></td><td>${formatDate(c.occurred_on)}</td><td><strong>${esc(c.merchant)}</strong><div class="td-note">${esc((c.description||'').slice(0,75))}</div></td><td class="money ${c.kind==='income'?'positive':'negative'}">${c.kind==='income'?'+':'−'}${fmt(c.amount_cents)}</td><td><select data-import-col="kind" aria-label="Tipo movimento">${KINDS.map(k=>`<option value="${k.id}" ${c.kind===k.id?'selected':''}>${k.label}</option>`).join('')}</select></td><td><select data-import-col="category" aria-label="Categoria movimento">${categoryOptions(c.category)}</select></td><td><span class="badge ${c.status==='Nuovo'?'soft':'warn'}">${esc(c.status)}</span></td></tr>`).join('')}</tbody></table></div>
  <div class="import-actions"><button class="btn ghost" data-action="import-select-new">Seleziona solo nuovi</button><button class="btn primary" data-action="commit-bank-import" ${selected?'':'disabled'}>${icon('check',15)} Importa selezionati</button></div>`:'<div class="empty">Nessun movimento valido con la mappatura attuale. Verifica le colonne o seleziona un altro foglio.</div>'}
@@ -544,6 +584,7 @@ function renderImportPage(){if(!state.accounts.some(a=>a.id===importSession.acco
  <button class="btn ghost" data-action="import-assign-account">${icon('alert-circle',15)} Assegna conti ai vecchi movimenti (con conferma)</button></article>`;
 }
 async function commitImport(){
+ if(importSession.saving)return;
  const entries=importSession.candidates.filter(x=>x.selected);
  if(!entries.length){toast('Nessun movimento selezionato',true);return;}
  const bank=importSession.accountId;
@@ -553,6 +594,7 @@ async function commitImport(){
  const caution=final.filter(x=>x.kind==='transfer'||x.kind==='withdrawal').length;
  if(!final.length){toast('Tutti i movimenti selezionati risultano già presenti',true);return;}
  if(!confirm(`Importare ${final.length} movimenti sul conto ${accountName(importSession.accountId)}?\n${skipped} duplicati esatti o probabili saranno esclusi.\n${caution} giroconti/prelievi richiedono il controllo della destinazione.\nPrima dell'importazione verrà creato un backup completo sul PC.`))return;
+ importSession.saving=true;
  const btn=$('[data-action="commit-bank-import"]');if(btn)btn.disabled=true;
  try{
   await fetchJSON('/api/pre-import-backup',{method:'POST'});
@@ -574,7 +616,8 @@ async function commitImport(){
   if(current)offer.textContent='Verifica estratto · '+accountName(bank)+' · '+formatMonth(lastMonth);
   offer.onclick=()=>openStatementEditor(current?.id||null,bank,lastMonth);
   document.querySelector('#page-content .page-head')?.after(offer);
- }catch(err){toast('Importazione non riuscita: '+err.message,true);if(btn)btn.disabled=false;}
+ }catch(err){toast('Importazione non riuscita: '+err.message,true);if(btn)btn.disabled=!importSession.candidates.some(x=>x.selected);}
+ finally{importSession.saving=false;}
 }
 function openRuleModal(id=''){
  const r=state.import_rules.find(x=>x.id===id)||{pattern:'',category:defaultCategory('Da classificare'),kind:''};
@@ -681,6 +724,9 @@ function controlPaymentSuggestions(slots,rows){
  return matches.filter(m=>byTx.get(m.tx.id)===1);
 }
 function controlLastBalanceDate(a){return [a.opening_on,...state.statements.filter(s=>s.account_id===a.id).map(s=>s.period_end)].filter(d=>validDate(d)&&d<=today).sort().at(-1)||today;}
+function budgetSpent(b,rows){
+ return sum(expenses(rows.filter(t=>t.category===b.category&&(b.owner==='Famiglia'||t.owner===b.owner))));
+}
 function controlData(){
  const rows=state.transactions,from=paymentDateShift(today,-12),to=paymentDateShift(today,1);
  const pending=pendingPaymentSlots(from,to),overdue=pending.filter(s=>s.date<=today);
@@ -693,7 +739,7 @@ function controlData(){
   review:rows.filter(t=>t.confidence==='da verificare'||t.owner==='Non attribuito'),
   overdue,unknownDates:state.recurring.filter(r=>paymentIsActive(r)&&!calendarDateKnown(r)),
   statements:state.statements.filter(s=>reconciliation(s).diff!==0),
-  budgets:state.budgets.filter(b=>sum(expenses(monthTx(today.slice(0,7))).filter(t=>t.category===b.category&&(b.owner==='Famiglia'||t.owner===b.owner)))>b.amount_cents),
+  budgets:state.budgets.filter(b=>budgetSpent(b,monthTx(today.slice(0,7)))>b.amount_cents),
   balances:state.accounts.filter(a=>activeAccount(a)&&balanceAt(a.id,today)===null),
   staleBalances:state.accounts.filter(a=>activeAccount(a)&&balanceAt(a.id,today)!==null&&controlDayDistance(controlLastBalanceDate(a),today)>60),
  };

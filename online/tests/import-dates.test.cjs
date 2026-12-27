@@ -81,3 +81,15 @@ test('source row and date lookup respect the worksheet starting cell',async()=>{
   const result=candidates(ctx,parsed);
   assert.equal(result.rows[0].occurred_on,'2026-10-31');
 });
+test('bank debit and credit in XLSX and CSV preserve descriptions, signs and refunds',async()=>{
+ const rows=[['Data operazione','Descrizione','Dare','Avere'],['05/03/2026','Market',20,0],['05/03/2026','Market',0,20],['06/03/2026','Stipendio','',1250]];
+ const ctx=context();
+ for(const [file,name] of [[workbook(rows),'bank.xlsx'],[new Blob([rows.map(r=>r.join(';')).join('\n')]),'bank.csv']]){
+   const parsed=await ctx.QuadraData.parseImport(file,name,'');
+   const result=candidates(ctx,parsed);
+   assert.equal(result.invalid,0);
+   assert.deepEqual(result.rows.map(t=>[t.merchant,t.kind,t.amount_cents,t.selected]),[
+     ['Market','expense',2000,true],['Market','income',2000,true],['Stipendio','income',125000,true]
+   ]);
+ }
+});

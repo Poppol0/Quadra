@@ -80,3 +80,32 @@ test('a payment shared by multiple possible slots is never suggested',t=>{
  return controlPaymentSuggestions([slot,{...slot,amount_type:'variable'}],[row,{...row,id:'b',amount_cents:2100}]).length;
  })()`),0);
 });
+test('opening a movement after midnight defaults to the new local day and preserves saved dates',t=>{
+ const {run,doc}=setup(t);
+ run(`let tick=new Date(2026,11,31,23,59);
+ const NativeDate=Date;window.Date=class extends NativeDate{constructor(...a){super(...(a.length?a:[tick]))}};
+ refreshLocalDay();
+ state.transactions=[{id:'old',owner:'Andrea',account_id:'c0',kind:'expense',category:'food',amount_cents:100,occurred_on:today}];
+ tick=new Date(2027,0,1,0,5);openModal('transactions')`);
+ const field=()=>doc.querySelector('#record-form').elements.occurred_on.value;
+ assert.equal(field(),'2027-01-01');
+ run("document.querySelector('.modal-backdrop').remove();openModal('transactions','old')");
+ assert.equal(field(),'2026-12-31');
+});
+test('budget month navigation does not change the ledger period or current alerts',t=>{
+ const {run,doc}=setup(t);
+ run(`ui.page='budgets';ui.owner='Andrea';ui.month='2020-03';
+ state.budgets=[{id:'house',owner:'Famiglia',category:'food',amount_cents:10000}];
+ state.transactions=state.members.map(({name},i)=>({id:'m'+i,owner:name,account_id:'c'+i,kind:'expense',merchant:'Market',amount_cents:(i+1)*4000,category:'food',occurred_on:today}));
+ render=()=>document.querySelector('#app').innerHTML=renderBudgets();render();document.addEventListener('click',onClick)`);
+ const click=n=>doc.querySelector('[data-budget-shift="'+n+'"]').click();
+ assert.match(doc.body.textContent,/Di cui Andrea.*40,00/);
+ assert.match(doc.body.textContent,/20,00\s*€ oltre il limite/);
+ click(-1);
+ assert.equal(run("ui.budgetMonth===monthShift(presentMonth,-1)"),true);
+ assert.doesNotMatch(doc.body.textContent,/oltre il limite/);
+ assert.equal(run('controlData().budgets[0].id'),'house');
+ click(0);
+ assert.match(doc.body.textContent,/120%/);
+ assert.equal(run('ui.month'),'2020-03');
+});

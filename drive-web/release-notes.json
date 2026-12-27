@@ -1,8 +1,8 @@
 {
-  "version": "1.4.5",
-  "date": "2026-12-22",
+  "version": "1.4.6",
+  "date": "2026-12-27",
   "changes": [
-    "Panoramica con liquidità e previsioni a 30 giorni. Movimenti più semplici e segnalazioni coerenti.",
-    "Saldi iniziali suggeriti dagli estratti consecutivi, abbinamenti delle scadenze e indicazioni più chiare sui backup."
+    "Importazione degli estratti conto più precisa per Dare e Avere, descrizioni e rimborsi. I nuovi movimenti usano la data locale.",
+    "I giroconti aggiornano le previsioni di entrambi i conti. Nei budget puoi scegliere il mese e distinguere il totale familiare dalla quota personale."
   ]
 }

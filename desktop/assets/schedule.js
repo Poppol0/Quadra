@@ -168,17 +168,23 @@ function financialForecast(owner,from,to){
  const accounts=state.accounts.filter(a=>activeAccount(a)&&allowed(a));
  const rows=accounts.map(a=>{const current=balanceAt(a.id,from);return {id:a.id,label:a.label,owner:a.owner,current,future:current,minimum:current,minDate:from};});
  const byId=new Map(rows.map(a=>[a.id,a]));
+ const accountsOutsideScope=new Set(state.accounts.filter(a=>activeAccount(a)&&!allowed(a)).map(a=>a.id));
+ // Transfers affect both account balances even if only one member entered them.
+ const included=(r,kind)=>allowed(r)||(['transfer','withdrawal'].includes(kind)&&
+   (byId.has(r.account_id)||byId.has(r.counterparty_account_id)));
  const events=[],issues={unknownDates:0,unassigned:0,transfers:0,invalid:0};
  const add=(date,kind,r,source,destination='')=>{
    const amount=r.amount_cents;
    if(!Number.isSafeInteger(amount)||amount<=0){issues.invalid++;return;}
    if(!['income','expense','investment','transfer','withdrawal'].includes(kind))return;
-   if(!byId.has(source))issues.unassigned++;
+   const internal=kind==='transfer'||kind==='withdrawal';
+   const received=internal&&byId.has(destination)&&accountsOutsideScope.has(source);
+   if(!byId.has(source)&&!received)issues.unassigned++;
    if((kind==='transfer'||kind==='withdrawal')&&(!source||!destination))issues.transfers++;
    events.push({date,kind,amount,source,destination,title:r.title||r.merchant||'Movimento registrato'});
  };
  for(const r of state.recurring){
-   if(!paymentIsActive(r)||!allowed(r)||(r.end_on&&r.end_on<from)||(r.start_on&&r.start_on>to))continue;
+   if(!paymentIsActive(r)||!included(r,recurrenceMovementKind(r))||(r.end_on&&r.end_on<from)||(r.start_on&&r.start_on>to))continue;
    if(!calendarDateKnown(r)){issues.unknownDates++;continue;}
    for(const date of getCalendarOccurrences(r,from,to)){
      if(paymentLinkedTx({kind:'recurring',id:r.id,slot:recurrenceSlot(r,date)}))continue;
@@ -194,7 +200,7 @@ function financialForecast(owner,from,to){
  }
  // Future-dated registered movements are not yet in today's balance. Count once, even if linked.
  for(const t of state.transactions){
-   if(!allowed(t)||t.occurred_on<=from||t.occurred_on>to)continue;
+   if(t.occurred_on<=from||t.occurred_on>to||!included(t,t.kind))continue;
    const reverse=t.kind==='transfer'&&t.account_direction==='in';
    add(t.occurred_on,t.kind,t,reverse?t.counterparty_account_id:t.account_id,reverse?t.account_id:t.counterparty_account_id);
  }
