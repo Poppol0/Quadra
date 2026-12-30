@@ -146,8 +146,10 @@ async function init() {
   try { await ensureCategoryCatalog(); }
   catch(err) { console.warn('Catalogo categorie:',err.message);toast('Catalogo categorie: '+err.message,true); }
   await initAccounting();
-  const last=state.transactions.map(t=>t.occurred_on?.slice(0,7)).filter(Boolean).sort().at(-1);
-  setPeriodMonth(last||presentMonth);
+  // Il caricamento può attraversare la mezzanotte. Usa la data locale di apertura.
+  refreshLocalDay();
+  setPeriodMonth(presentMonth);
+  ui.scheduleMonth=presentMonth;
   if(ui.page==='payments')ui.page='recurring'; // Compatibilita con vecchi link salvati.
   if(!PAGES.some(x=>x.id===ui.page))ui.page='overview';
   document.addEventListener('visibilitychange',refreshLocalDay);
