@@ -6,6 +6,7 @@ const sections=[
  ['theme','Aspetto'],['advanced','Avanzate'],['about','Informazioni su Quadra'],['security','Zona di sicurezza']
 ];
 const history=[
+ ['1.4.7','Selezione del mese senza ripetere l’anno, filtri combinabili in Movimenti, bilanci per persona ed estratti conto su più mesi.'],
  ['1.4.6','Importazione Dare e Avere, rimborsi, data locale, previsioni dei giroconti e budget familiari.'],
  ['1.4.5','Liquidità e previsioni a 30 giorni in Panoramica, movimenti semplificati e saldi iniziali suggeriti.'],
  ['1.4.4','Accesso e configurazione in quattro passaggi.'],

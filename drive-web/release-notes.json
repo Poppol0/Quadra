@@ -1,9 +1,9 @@
 {
-  "version": "1.4.7",
-  "date": "2026-12-27",
+  "version": "1.4.8",
+  "date": "2026-12-31",
   "changes": [
-    "Scegli il mese dal menu senza ripetere l’anno. Mese, trimestre ed esercizio restano allineati.",
-    "In Movimenti puoi combinare più parole, data e importo e azzerare i filtri mantenendo il periodo. Su telefono trovi subito data e importo.",
-    "I conteggi dei bilanci rispettano la persona selezionata. Gli estratti conto seguono il periodo anche quando coprono più mesi."
+    "All’apertura Quadra seleziona l’esercizio corrente, anche se l’ultimo movimento risale all’anno precedente.",
+    "A mezzanotte o dopo una sospensione, la data si aggiorna senza ricaricare la pagina. Restano invariati i periodi scelti a mano e i dati già inseriti nei moduli aperti.",
+    "Abbiamo verificato l’avvio online e offline e la continuità di saldi, ricorrenze, rate e previsioni tra dicembre e gennaio."
   ]
 }
