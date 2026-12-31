@@ -12,9 +12,32 @@ function localDay(date=new Date()){
  return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 }
 let today=localDay(),presentMonth=today.slice(0,7);
-function refreshLocalDay(){
- today=localDay();
+let renderedDay='',dayTimer;
+function refreshLocalDay(now=new Date()){
+ today=localDay(now);
  presentMonth=today.slice(0,7);
+}
+function checkLocalDay(){
+ clearTimeout(dayTimer);
+ if(document.visibilityState==='hidden')return;
+ const now=new Date();
+ refreshLocalDay(now);
+ // Local midnight can be 23 or 25 hours away. Also catch wakes without a focus event.
+ const midnight=new Date(now);
+ midnight.setHours(24,0,0,0);
+ dayTimer=setTimeout(checkLocalDay,Math.min(midnight-now,60000));
+ if(today===renderedDay)return;
+ // Dialogs are outside #app. Keep inline edits and file pickers in the existing DOM.
+ if(ui.page==='file-import'||ui.page==='settings')return;
+ if(document.activeElement?.matches('#app :is(input,textarea,select,[contenteditable])'))return;
+ render();
+}
+function syncCurrentPeriods(){
+ if(!ui.periodPinned && ui.month!==presentMonth)setPeriodMonth(presentMonth,{automatic:true});
+ if(!ui.schedulePinned){
+  ui.scheduleMonth=presentMonth;
+  if(ui.scheduleSelectedDay)ui.scheduleSelectedDay=today;
+ }
 }
 const monthNames = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
 const formatMonth = (m) => { const [y,mo]=m.split('-').map(Number);return `${monthNames[mo-1]} ${y}`; };
@@ -148,12 +171,15 @@ async function init() {
   await initAccounting();
   // Il caricamento può attraversare la mezzanotte. Usa la data locale di apertura.
   refreshLocalDay();
-  setPeriodMonth(presentMonth);
+  setPeriodMonth(presentMonth,{automatic:true});
   ui.scheduleMonth=presentMonth;
   if(ui.page==='payments')ui.page='recurring'; // Compatibilita con vecchi link salvati.
   if(!PAGES.some(x=>x.id===ui.page))ui.page='overview';
-  document.addEventListener('visibilitychange',refreshLocalDay);
-  window.addEventListener('focus',refreshLocalDay);
+  for(const event of ['visibilitychange','resume'])document.addEventListener(event,checkLocalDay);
+  for(const event of ['focus','pageshow'])window.addEventListener(event,checkLocalDay);
+  document.addEventListener('focusout',()=>{
+    if(today!==renderedDay)setTimeout(checkLocalDay,0);
+  });
   document.addEventListener('click',onClick);
   document.addEventListener('keydown',handleSidebarKeydown);
   window.addEventListener('resize',syncSidebarViewport);
@@ -165,6 +191,7 @@ async function init() {
   document.addEventListener('focusout',moneyOnBlur);
   window.addEventListener('hashchange',()=>{ui.page=location.hash.slice(1)||'overview';if(ui.page==='payments')ui.page='recurring';if(!PAGES.some(p=>p.id===ui.page))ui.page='overview';sidebarRevealPage(ui.page);ui.pageIndex=0;render();});
   render();
+  checkLocalDay();
   prepareNotifications();
 }
 async function fetchJSON(url,options={}){
@@ -332,11 +359,13 @@ function bottomNav(){
 }
 function render(){
  refreshLocalDay();
+ if(today!==renderedDay)syncCurrentPeriods();
  const checks=controlData();
  const page=PAGES.find(p=>p.id===ui.page)||PAGES[0];
  $('#app').innerHTML=`<div class="layout${sidebarCompact()?' sidebar-compact':''}">${navigation(checks)}<main class="main"><header class="topbar"><div class="breadcrumbs"><span>Il tuo spazio</span>${icon('chevron-right',13)}<strong>${page.label}</strong></div><div class="mobile-top"><span class="brand-symbol quadra-brand">${quadraMark(32)}</span><span class="brand-title">Quadra</span></div><div class="top-actions"><span class="status-tag head-desktop">Offline sul PC</span><button class="icon-btn" data-action="theme" title="Scegli tema">${icon('palette',17)}</button><button class="btn primary desktop-add" data-action="add-tx">${icon('plus',16)}<span>Nuovo movimento</span></button></div></header>${infoStrip()}<section id="page-content">${renderPage(checks)}</section></main>${bottomNav()}</div>`;
  refreshSidebarFilter();
  if(ui.page==='settings')refreshCategorySearch();
+ renderedDay=today;
 }
 function renderPage(checks){switch(ui.page){case 'overview':return renderOverview(checks);case 'control':return renderControl(checks);case 'movements':return renderMovements();case 'exercises':return renderExercises();case 'accounts':return renderAccounts();case 'file-import':return renderImportPage();case 'recurring':return renderQuadraSchedule();case 'payments':return renderQuadraSchedule();case 'finance':return renderFinance();case 'planning':return renderFinancialPlanning();case 'insights':return renderInsights();case 'budgets':return renderBudgets();case 'goals':return renderGoals();case 'family':return renderFamily();case 'settings':return renderSettings();default:return renderOverview();}}
 function kpi(name,value,note,ic='wallet',tone=''){return `<div class="card kpi"><div class="kpi-name"><span>${name}</span><span class="kpi-icon">${icon(ic,15)}</span></div><div class="kpi-amt money ${tone}">${value}</div><div class="kpi-note">${note}</div></div>`;}
@@ -628,7 +657,6 @@ function onClick(e){
  if(budgetShift){
   const shift=Number(budgetShift.dataset.budgetShift);
   ui.budgetMonth=shift?monthShift(ui.budgetMonth||presentMonth,shift):null;
-  if(ui.budgetMonth===presentMonth)ui.budgetMonth=null;
   render();return;
  }
  const month=e.target.closest('[data-month]');if(month){setPeriodMonth(monthShift(ui.month,Number(month.dataset.month)));render();return;}

@@ -104,13 +104,15 @@ function selectedChartMonths(){
  if(ui.periodMode==='quarter')return Array.from({length:3},(_,i)=>`${ui.year}-${String((ui.quarter-1)*3+i+1).padStart(2,'0')}`);
  return Array.from({length:6},(_,i)=>monthShift(ui.month,i-5));
 }
-function setPeriodMonth(month){
+function setPeriodMonth(month,{automatic=false}={}){
+ ui.periodPinned=!automatic;
  ui.month=month;
  ui.year=Number(month.slice(0,4));
  ui.quarter=Math.ceil(Number(month.slice(5,7))/3);
  ui.pageIndex=0;
 }
 function setPeriodQuarter(q){
+ ui.periodPinned=true;
  if(ui.quarter!==q)setPeriodMonth(`${ui.year}-${String(3*q-2).padStart(2,'0')}`);
  ui.pageIndex=0;
 }

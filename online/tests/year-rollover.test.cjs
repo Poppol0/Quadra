@@ -7,7 +7,7 @@ const {JSDOM}=require('jsdom');
 const decemberArchive=require('./fixtures/year-rollover.cjs');
 
 async function boot(t,{archive=decemberArchive(),clock='2027-01-01T00:30:00',afterLoad}={}){
-  const dom=new JSDOM('<div id="app"></div>',{runScripts:'outside-only',url:'http://localhost/#overview'});
+  const dom=new JSDOM('<div id="app"></div>',{runScripts:'outside-only',pretendToBeVisual:true,url:'http://localhost/#overview'});
   t.after(()=>dom.window.close());
   const win=dom.window;
   Object.assign(win,{TextEncoder,TextDecoder,structuredClone});
@@ -34,7 +34,12 @@ async function boot(t,{archive=decemberArchive(),clock='2027-01-01T00:30:00',aft
   assert.ok(win.document.querySelector('.layout'),win.document.body.textContent.slice(0,100));
   assert.deepEqual(writes,[]);
   assert.deepEqual(read('state'),archive);
-  return {run,read,doc:win.document};
+  const setTime=value=>{clock=value;};
+  const signal=name=>{
+    const target=['focus','pageshow'].includes(name)?win:win.document;
+    target.dispatchEvent(new win.Event(name));
+  };
+  return {run,read,doc:win.document,setTime,signal,writes};
 }
 
 test('January opens year 2027, Q1 and January even if the last entry was in December',async t=>{
@@ -170,4 +175,120 @@ test('yearly confirmations stay in their own year and January dates use the orig
     [['2027','2027-01-31']]);
   assert.deepEqual(read("planDates({...state.payment_plans[0],first_due_on:'2026-12-31',installment_count:4}).map(d=>d.date)"),
     ['2026-12-31','2027-01-31','2027-02-28','2027-03-31']);
+});
+
+const december='2026-12-31T23:59:58';
+const january='2027-01-01T00:00:02';
+
+for(const event of ['focus','pageshow','visibilitychange','resume']){
+  test(event+' catches up once after sleep even if another action already read the date',async t=>{
+    const {doc,read,run,setTime,signal,writes}=await boot(t,{clock:december});
+    setTime('2027-04-04T11:30:00');
+    run('refreshLocalDay()');
+    signal(event);
+    assert.deepEqual(read('[today,ui.year,ui.month,ui.quarter,ui.scheduleMonth]'),
+      ['2027-04-04',2027,'2027-04',2,'2027-04']);
+    const year=doc.querySelector('[data-period-year]');
+    assert.equal(year.value,'2027');
+    signal('focus');
+    signal('visibilitychange');
+    assert.equal(doc.querySelector('[data-period-year]'),year);
+    assert.deepEqual(writes,[]);
+    assert.deepEqual(read('state'),decemberArchive());
+  });
+}
+
+test('hidden planning view redraws on return even within a month, keeping its horizon',async t=>{
+  const {doc,run,setTime,signal}=await boot(t);
+  run("ui.page='planning';render()");
+  doc.querySelector('[data-forecast-period="60"]').click();
+  const range=()=>doc.querySelector('[data-forecast-period] ~ .eyebrow').textContent;
+  Object.defineProperty(doc,'visibilityState',{configurable:true,value:'hidden'});
+  signal('visibilitychange');
+  setTime('2027-01-03T08:00:00');
+  signal('resume');
+  assert.equal(range(),'01/01/2027 – 02/03/2027');
+  Object.defineProperty(doc,'visibilityState',{value:'visible'});
+  signal('visibilitychange');
+  assert.equal(range(),'03/01/2027 – 04/03/2027');
+});
+
+test('manual December stays selected even after stepping away and back, calendar follows today',async t=>{
+  const {doc,read,setTime,signal}=await boot(t,{clock:december});
+  doc.querySelector('[data-period-mode="month"]').click();
+  for(const n of [-1,1])doc.querySelector('[data-month="'+n+'"]').click();
+  setTime(january);
+  signal('focus');
+  assert.deepEqual(read('[ui.year,ui.quarter,ui.month,ui.periodMode,ui.scheduleMonth,periodTx().length]'),
+    [2026,4,'2026-12','month','2027-01',3]);
+  assert.equal(doc.querySelector('[data-period-month]').value,'12');
+});
+
+test('explicit year and quarter survive a year change',async t=>{
+  const {doc,read,setTime,signal}=await boot(t,{clock:december});
+  doc.querySelector('[data-period-mode="quarter"]').click();
+  for(const [name,value] of [['year','2025'],['quarter','2']]){
+    const field=doc.querySelector('[data-period-'+name+']');
+    field.value=value;
+    field.dispatchEvent(new doc.defaultView.Event('change',{bubbles:true}));
+  }
+  setTime(january);
+  signal('pageshow');
+  assert.deepEqual(read('[ui.year,ui.quarter,ui.periodMode,selectedPeriod().start]'),[2025,2,'quarter','2025-04-01']);
+});
+
+test('calendar day stays pinned independently of ledger, Today resumes tracking',async t=>{
+  const {doc,read,run,setTime,signal}=await boot(t,{clock:december});
+  run("ui.page='recurring';render()");
+  doc.querySelector('[data-schedule-day="2026-12-31"]').click();
+  setTime(january);
+  signal('focus');
+  assert.deepEqual(read('[ui.month,ui.scheduleMonth,ui.scheduleSelectedDay]'),['2027-01','2026-12','2026-12-31']);
+  assert.equal(doc.querySelector('.qs-selected').dataset.scheduleDay,'2026-12-31');
+  doc.querySelector('[data-schedule-today]').click();
+  setTime('2027-02-01T09:00:00');
+  signal('resume');
+  assert.equal(doc.querySelector('.qs-selected.qs-today').dataset.scheduleDay,'2027-02-01');
+});
+
+test('budget and finance navigation stay independent of the automatic ledger',async t=>{
+  const {doc,read,run,setTime,signal}=await boot(t,{clock:december});
+  run("ui.page='budgets';render()");
+  for(const n of [-1,1])doc.querySelector('[data-budget-shift="'+n+'"]').click();
+  run("ui.page='finance';render()");
+  doc.querySelector('[data-fin="prev"]').click();
+  setTime(january);
+  signal('focus');
+  assert.deepEqual(read('[ui.month,ui.budgetMonth,ui.financeMonth]'),['2027-01','2026-12','2026-11']);
+});
+
+test('focused search keeps its caret and text until blur, then catches up',async t=>{
+  const {doc,run,setTime,signal}=await boot(t,{clock:december});
+  run("ui.page='movements';render()");
+  const search=()=>doc.querySelector('[data-field="search"]');
+  const field=search();
+  field.focus();
+  field.value='Stipendio';
+  field.dispatchEvent(new doc.defaultView.Event('input',{bubbles:true}));
+  field.setSelectionRange(2,4);
+  setTime(january);
+  signal('focus');
+  assert.equal(doc.activeElement,field);
+  assert.deepEqual([field.selectionStart,field.selectionEnd],[2,4]);
+  field.blur();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(search().value,'Stipendio');
+  assert.equal(doc.querySelector('[data-period-year]').value,'2027');
+});
+
+test('file selection survives a wake and the ledger updates on navigation',async t=>{
+  const {doc,run,setTime,signal}=await boot(t,{clock:december});
+  run("ui.page='file-import';render()");
+  const input=doc.querySelector('#bank-file');
+  assert.ok(input);
+  setTime(january);
+  signal('resume');
+  assert.equal(doc.querySelector('#bank-file'),input);
+  run("ui.page='overview';render()");
+  assert.equal(doc.querySelector('[data-period-year]').value,'2027');
 });

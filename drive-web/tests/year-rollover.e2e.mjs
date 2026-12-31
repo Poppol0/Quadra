@@ -50,14 +50,27 @@ try{
     assert.equal(await selector.inputValue(),String(expected[0]));
     assert.deepEqual(await page.evaluate(async()=> (await QuadraBrowser.current()).state),archive);
   };
-  await page.clock.setFixedTime(new Date('2026-12-31T23:55:00+01:00'));
+  await page.clock.install({time:new Date('2026-12-31T23:55:00+01:00')});
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await check([2026,'2026-12',4,'2026-12'],'online, December');
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const revision=await page.evaluate(async()=>(await QuadraBrowser.current()).revision);
-  await page.clock.setFixedTime(new Date('2027-01-01T00:30:00+01:00'));
-  await page.reload();
   const january=[2027,'2027-01',1,'2027-01'];
+  await page.locator('.desktop-add').click();
+  const merchant=page.locator('#record-form [name=merchant]');
+  await merchant.fill('Bozza del 31');
+  await merchant.evaluate(el=>el.setSelectionRange(2,5));
+  await page.clock.fastForward(301000);
+  await check(january,'midnight without navigation');
+  assert.deepEqual(await merchant.evaluate(el=>[el.value,el===document.activeElement,
+    el.selectionStart,el.selectionEnd,el.form.elements.occurred_on.value]),
+    ['Bozza del 31',true,2,5,'2026-12-31']);
+  await page.locator('.modal-head [data-close]').click();
+  await page.locator('.desktop-add').click();
+  assert.equal(await page.locator('#record-form [name=occurred_on]').inputValue(),'2027-01-01');
+  await page.locator('.modal-head [data-close]').click();
+  await page.clock.setSystemTime(new Date('2027-01-01T00:30:00+01:00'));
+  await page.reload();
   await check(january,'online, January');
   await page.locator('[data-period-mode="month"]').click();
   await page.locator('[data-month="-1"]').click();
@@ -75,6 +88,24 @@ try{
       paymentPlanStatus(state.payment_plans[0]).next.number,financeMonth(financeItems(),ui.month).loan,p.future];
   });
   assert.deepEqual(results,[250000,0,3,2,20000,400000]);
+  // Simulate a suspended tab: skip weeks without firing timers, then restore the page.
+  await page.locator('[data-period-mode="month"]').click();
+  await page.locator('[data-month="-1"]').click();
+  await page.clock.setSystemTime(new Date('2027-02-02T09:00:00+01:00'));
+  assert.equal(await page.evaluate(()=>today),'2027-01-01');
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  assert.equal(await page.evaluate(()=>today),'2027-02-02');
+  await check([2026,'2026-12',4,'2027-02'],'offline resume, manual December');
+  assert.equal(await page.evaluate(async()=>(await QuadraBrowser.current()).revision),revision);
+  await page.evaluate(()=>location.hash='file-import');
+  const file=page.locator('#bank-file');
+  await file.setInputFiles({name:'prova.csv',mimeType:'text/csv',buffer:Buffer.from('Data,Importo')});
+  await page.clock.setSystemTime(new Date('2027-02-03T08:30:00+01:00'));
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  assert.equal(await file.evaluate(el=>el.files[0]?.name),'prova.csv');
+  await page.evaluate(()=>location.hash='overview');
+  await selector.waitFor();
+  assert.equal(await page.evaluate(()=>today),'2027-02-03');
   assert.deepEqual(errors,[]);
   console.log('PASS: unchanged IndexedDB, historical selection, cached startup and January forecast',results);
 }finally{

@@ -131,11 +131,17 @@ function renderQuadraSchedule(){
    ${unknown.length?`<div class="info-strip qs-undated">${icon('alert-circle',17)}<span><strong>${unknown.length} ${unknown.length===1?'voce senza data attendibile':'voci senza data attendibile'}.</strong> ${unknown.map(r=>esc(r.title)).join(', ')}. Correggi la scadenza nella scheda prima di mostrarla sul calendario.</span></div>`:''}
    ${scheduleRegistry()}`;
 }
+function selectSchedulePeriod(month,day='',followToday=false){
+ ui.schedulePinned=!followToday;
+ ui.scheduleMonth=month;
+ ui.scheduleSelectedDay=day;
+ render();
+}
 function handleScheduleClick(e){
-  const month=e.target.closest('[data-schedule-month]');if(month){ui.scheduleMonth=monthShift(ui.scheduleMonth||presentMonth,Number(month.dataset.scheduleMonth));ui.scheduleSelectedDay='';render();return true;}
-  const jump=e.target.closest('[data-schedule-today]');if(jump){ui.scheduleMonth=presentMonth;ui.scheduleSelectedDay=today;render();return true;}
+  const month=e.target.closest('[data-schedule-month]');if(month){selectSchedulePeriod(monthShift(ui.scheduleMonth||presentMonth,Number(month.dataset.scheduleMonth)));return true;}
+  const jump=e.target.closest('[data-schedule-today]');if(jump){selectSchedulePeriod(presentMonth,today,true);return true;}
   const filter=e.target.closest('[data-schedule-filter]');if(filter){ui.scheduleFilter=filter.dataset.scheduleFilter;ui.scheduleSelectedDay='';render();return true;}
-  const day=e.target.closest('[data-schedule-day]');if(day){const d=day.dataset.scheduleDay;ui.scheduleSelectedDay=ui.scheduleSelectedDay===d?'':d;if(d.slice(0,7)!==ui.scheduleMonth)ui.scheduleMonth=d.slice(0,7);render();return true;}
+  const day=e.target.closest('[data-schedule-day]');if(day){const d=day.dataset.scheduleDay;selectSchedulePeriod(d.slice(0,7),ui.scheduleSelectedDay===d?'':d);return true;}
   const clear=e.target.closest('[data-schedule-clear]');if(clear){ui.scheduleSelectedDay='';render();return true;}
   const del=e.target.closest('[data-delete-schedule]');if(del){
    const [table,id]=del.dataset.deleteSchedule.split('|');
@@ -154,7 +160,7 @@ function handleScheduleClick(e){
 function handleScheduleChange(e){
  const node=e.target.closest('[data-schedule-jump]');if(!node)return false;
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(node.value)){node.value=ui.scheduleMonth;return true;}
- ui.scheduleMonth=node.value;ui.scheduleSelectedDay='';render();return true;
+ selectSchedulePeriod(node.value);return true;
 }
 
 /* Quadra 1.2: cash-flow projection, read-only and based on explicit schedules. */
