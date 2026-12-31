@@ -43,3 +43,33 @@ jobs:
       - run: node drive-web/tests/pwa-update.e2e.mjs
       - run: QUADRA_TEST_WEBKIT=1 node drive-web/tests/pwa-update.e2e.mjs
       - run: npx --yes firebase-tools@14.12.0 emulators:exec --project demo-quadra-family --config firebase.family-browser.json --only auth,firestore "node drive-web/tests/cloud-browser.e2e.mjs"
+  year-rollover:
+    name: Cambio di esercizio · Node e PWA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      TZ: Europe/Rome
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --include=dev --prefix online
+      - name: Verifica il cambio di esercizio con jsdom
+        run: node --test online/tests/year-rollover.test.cjs
+      - run: npm install --prefix drive-web --include=dev --no-save --ignore-scripts --no-audit --no-fund playwright@1.56.1
+      - name: Compila la PWA con configurazione di prova
+        env:
+          QUADRA_FIREBASE_API_KEY: fake-build-only
+          QUADRA_FIREBASE_AUTH_DOMAIN: quadra-test.firebaseapp.com
+          QUADRA_FIREBASE_PROJECT_ID: quadra-test
+          QUADRA_FIREBASE_APP_ID: 1:123:web:fake
+          QUADRA_DRIVE_CLIENT_ID: 123-abc.apps.googleusercontent.com
+          QUADRA_PICKER_API_KEY: fake-build-only
+          QUADRA_GOOGLE_PROJECT_NUMBER: '123'
+        run: node scripts/build_drive_account.mjs --release
+      - run: drive-web/node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - name: Verifica in Chromium il passaggio al nuovo anno online e offline
+        run: node drive-web/tests/year-rollover.e2e.mjs
